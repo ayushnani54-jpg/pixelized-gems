@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+  <title>Dungeon of Pokémon — Story Part 1</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="game-shell" class="game-shell">
+    <!-- Top Slim HUD Bar (Visible during gameplay) -->
+    <header id="hud-bar" class="hud-bar hidden" aria-label="Game status">
+      <div class="hud-left">
+        <div id="hp-hearts" class="hp-hearts" aria-label="Health"></div>
+        <div id="phase-badge" class="phase-badge">PHASE 1 · CRYSTAL ENTRYWAY</div>
+      </div>
+
+      <div id="boss-hud" class="boss-hud hidden" aria-label="Boss health">
+        <span class="boss-name">CHARIZARD</span>
+        <div class="boss-bar-track">
+          <div id="boss-bar-fill" class="boss-bar-fill"></div>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <div id="weapon-bar" class="weapon-bar" aria-label="Weapons">
+          <button type="button" class="weapon-pill active" data-weapon="bow" title="Bow & Arrows (1)">
+            <span class="pill-key">1</span><span>BOW</span>
+          </button>
+          <button type="button" class="weapon-pill hidden" data-weapon="bomb" title="Bombs (2)">
+            <span class="pill-key">2</span><span>BOMB</span>
+          </button>
+          <button type="button" class="weapon-pill hidden" data-weapon="flintlock" title="Flintlock (3)">
+            <span class="pill-key">3</span><span>FLINT</span>
+          </button>
+        </div>
+        <button type="button" id="btn-mute" class="hud-icon-btn" title="Toggle Sound" aria-label="Toggle Sound">SFX ON</button>
+        <button type="button" id="btn-pause" class="hud-icon-btn" title="Pause Menu" aria-label="Pause Menu">MENU</button>
+      </div>
+    </header>
+
+    <!-- Main Game Viewport (Native 960x540 16:9 HD Pixel Canvas + Overlays) -->
+    <main id="viewport-wrap" class="viewport-wrap">
+      <canvas id="game-canvas" width="960" height="540" aria-label="Dungeon of Pokémon game screen"></canvas>
+
+      <!-- Save Toast Indicator -->
+      <div id="save-toast" class="save-toast hidden" role="status" aria-live="polite">SAVED</div>
+
+      <!-- Phase Banner Toast -->
+      <div id="phase-banner" class="phase-banner hidden" role="status">
+        <div id="phase-banner-sub" class="phase-banner-sub">PHASE 1</div>
+        <div id="phase-banner-title" class="phase-banner-title">CRYSTAL ENTRYWAY</div>
+      </div>
+
+      <!-- TITLE SCREEN OVERLAY -->
+      <section id="title-overlay" class="overlay title-overlay" aria-label="Title screen">
+        <div class="title-card">
+          <div class="brand-kicker">PIXELIZED DASH GEMS PRESENTS</div>
+          <h1 class="game-title">DUNGEON OF POKÉMON</h1>
+          <div class="game-subtitle">STORY PART 1 · THE CRYSTAL SUMMONING</div>
+          <p class="title-blurb">
+            Neon has no Pokémon and no Poké Balls — only a wooden bow, steady aim, and the courage to rescue Gardevoir from the ancient crystal cavern.
+          </p>
+          <div class="title-actions">
+            <button type="button" id="btn-continue" class="btn btn-primary hidden">
+              CONTINUE <span id="continue-meta" class="btn-meta"></span>
+            </button>
+            <button type="button" id="btn-new-game" class="btn btn-accent">NEW GAME</button>
+            <button type="button" id="btn-reset-save" class="btn btn-ghost hidden">RESET SAVE</button>
+            <a href="../../index.html" class="btn btn-ghost" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;">← BACK TO PIXELIZED GEMS</a>
+          </div>
+          <div id="reset-confirm" class="reset-confirm hidden">
+            <span>Erase saved progress?</span>
+            <button type="button" id="btn-reset-yes" class="btn btn-danger btn-sm">YES, ERASE</button>
+            <button type="button" id="btn-reset-no" class="btn btn-ghost btn-sm">CANCEL</button>
+          </div>
+          <div class="title-controls-note">
+            Desktop: A/D Move · W/Space Jump · Hold Mouse or J to Aim &amp; Release · Mobile: Touch Deck
+          </div>
+        </div>
+      </section>
+
+      <!-- CINEMATIC INTRO OVERLAY -->
+      <section id="intro-overlay" class="overlay intro-overlay hidden" aria-label="Story introduction">
+        <div id="letter-modal" class="letter-modal hidden">
+          <div class="letter-seal">✦ SEALED NOTICE FROM A DISTANT LAND ✦</div>
+          <h2 class="letter-heading">To Whoever Holds a Steady Hand,</h2>
+          <div id="letter-body" class="letter-body"></div>
+          <div class="letter-sign">— The Last Keepers of the Crystal Cavern</div>
+        </div>
+        <div class="intro-dialogue-box">
+          <div id="intro-speaker" class="dialogue-speaker">NARRATOR</div>
+          <p id="intro-text" class="dialogue-text"></p>
+          <div class="intro-actions">
+            <button type="button" id="btn-intro-skip" class="btn btn-ghost btn-sm">SKIP INTRO</button>
+            <button type="button" id="btn-intro-next" class="btn btn-primary btn-sm">NEXT ▶</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- IN-GAME STORY DIALOGUE OVERLAY -->
+      <section id="dialogue-overlay" class="dialogue-overlay hidden" aria-label="Dialogue">
+        <div class="dialogue-box">
+          <canvas id="portrait-canvas" class="portrait-canvas" width="64" height="64"></canvas>
+          <div class="dialogue-content">
+            <div id="dialogue-speaker" class="dialogue-speaker">TRAINER MIRA</div>
+            <p id="dialogue-text" class="dialogue-text"></p>
+            <div class="dialogue-footer">
+              <span class="dialogue-hint">Press Space / Enter or Tap</span>
+              <button type="button" id="btn-dialogue-next" class="btn btn-primary btn-sm">CONTINUE ▶</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAUSE MENU OVERLAY -->
+      <section id="pause-overlay" class="overlay modal-overlay hidden" aria-label="Pause menu">
+        <div class="modal-card">
+          <h2 class="modal-title">PAUSED</h2>
+          <p id="pause-status" class="modal-sub">Progress is saved automatically as you advance.</p>
+          <div class="modal-actions">
+            <button type="button" id="btn-resume" class="btn btn-primary">RESUME</button>
+            <button type="button" id="btn-retry-checkpoint" class="btn btn-accent">RESTART ROOM</button>
+            <button type="button" id="btn-to-title" class="btn btn-ghost">TITLE SCREEN</button>
+            <a href="../../index.html" class="btn btn-ghost" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;">← PIXELIZED GEMS</a>
+          </div>
+        </div>
+      </section>
+
+      <!-- GAME OVER / RETRY OVERLAY -->
+      <section id="gameover-overlay" class="overlay modal-overlay hidden" aria-label="Game over">
+        <div class="modal-card">
+          <h2 class="modal-title danger-text">NEON HAS FALLEN</h2>
+          <p class="modal-sub">The crystal cavern claims the unwary, but the checkpoint torch still burns.</p>
+          <div class="modal-actions">
+            <button type="button" id="btn-gameover-retry" class="btn btn-primary">RETRY FROM CHECKPOINT</button>
+            <button type="button" id="btn-gameover-title" class="btn btn-ghost">TITLE SCREEN</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- PART 1 ENDING OVERLAY -->
+      <section id="ending-overlay" class="overlay ending-overlay hidden" aria-label="Part 1 ending">
+        <div class="ending-card">
+          <div class="brand-kicker">DUNGEON OF POKÉMON · STORY PART 1 COMPLETE</div>
+          <h2 class="ending-title">GARDEVOIR IS SAFE</h2>
+          <div id="ending-story" class="ending-story"></div>
+          <div class="ending-tbc">TO BE CONTINUED — PART 2 COMING LATER</div>
+          <div class="modal-actions">
+            <button type="button" id="btn-ending-title" class="btn btn-primary">RETURN TO TITLE</button>
+            <button type="button" id="btn-ending-replay" class="btn btn-accent">PLAY AGAIN</button>
+            <a href="../../index.html" class="btn btn-ghost" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;">← PIXELIZED GEMS</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Desktop Controls Hint Strip -->
+    <footer id="desktop-hints" class="desktop-hints hidden">
+      <span><kbd>A</kbd>/<kbd>D</kbd> or <kbd>←</kbd>/<kbd>→</kbd> Move</span>
+      <span><kbd>W</kbd>/<kbd>↑</kbd>/<kbd>Space</kbd> Jump &amp; Climb</span>
+      <span><b>Hold Mouse</b> (or <kbd>J</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd>) to Aim &amp; Release</span>
+      <span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> Weapons</span>
+      <span><kbd>E</kbd> Talk</span>
+    </footer>
+
+    <!-- Mobile / Touch Control Deck -->
+    <section id="touch-controls" class="touch-controls hidden" aria-label="Touch controls">
+      <div class="touch-left">
+        <div class="dpad-cluster">
+          <button type="button" class="touch-btn dpad-up" data-key="up" aria-label="Up or Climb">▲</button>
+          <div class="dpad-mid">
+            <button type="button" class="touch-btn dpad-left" data-key="left" aria-label="Move Left">◀</button>
+            <button type="button" class="touch-btn dpad-right" data-key="right" aria-label="Move Right">▶</button>
+          </div>
+          <button type="button" class="touch-btn dpad-down" data-key="down" aria-label="Down">▼</button>
+        </div>
+      </div>
+
+      <div class="touch-center">
+        <button type="button" id="btn-touch-talk" class="touch-btn talk-btn hidden" aria-label="Talk">TALK</button>
+        <button type="button" id="btn-touch-weapon" class="touch-btn weapon-cycle-btn" aria-label="Switch Weapon">BOW</button>
+      </div>
+
+      <div class="touch-right">
+        <button type="button" class="touch-btn jump-btn" data-key="jump" aria-label="Jump">JUMP</button>
+        <div id="touch-aim-pad" class="touch-aim-pad" role="button" aria-label="Hold and drag to aim, release to shoot">
+          <div class="aim-pad-ring"></div>
+          <div id="aim-pad-knob" class="aim-pad-knob">AIM</div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="config.js"></script>
+  <script src="assets.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>

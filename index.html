@@ -93,6 +93,26 @@
     </div>
   </footer>
 
+  <!-- Project Preview Modal -->
+  <div id="project-modal" class="project-modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-backdrop" data-modal-close></div>
+    <div class="modal-dialog">
+      <button type="button" id="modal-close" class="modal-close" aria-label="Close preview">&times;</button>
+      <div class="modal-thumb-wrap">
+        <img id="modal-img" class="modal-thumb" src="" alt="" />
+      </div>
+      <div class="modal-body">
+        <span id="modal-badge" class="modal-badge">Game</span>
+        <h2 id="modal-title" class="modal-title"></h2>
+        <p id="modal-story" class="modal-story"></p>
+        <div class="modal-actions">
+          <a id="modal-launch" class="modal-launch-btn" href="#">Play</a>
+          <button type="button" class="modal-cancel-btn" data-modal-close>Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Modular Scripts -->
   <script src="./js/config.js"></script>
   <script src="./js/render.js"></script>

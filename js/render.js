@@ -36,14 +36,18 @@ window.ProjectRenderer = (function () {
       headerCopy.appendChild(desc);
     }
 
-    const btn = document.createElement('a');
+    const btn = document.createElement('button');
+    btn.type = 'button';
     btn.className = 'card-btn';
-    btn.href = project.url || '#';
     btn.textContent = 'View';
-    if (typeof project.url === 'string' && /^https?:\/\//i.test(project.url)) {
-      btn.target = '_blank';
-      btn.rel = 'noopener noreferrer';
-    }
+    btn.setAttribute('aria-haspopup', 'dialog');
+    btn.addEventListener('click', () => {
+      if (typeof window.onProjectView === 'function') {
+        window.onProjectView(project, btn);
+      } else if (project.url) {
+        window.location.href = project.url;
+      }
+    });
 
     body.appendChild(headerCopy);
     body.appendChild(btn);

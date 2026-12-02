@@ -1,9 +1,19 @@
 [
   {
+    "id": "dungeon-of-pokemon",
+    "type": "game",
+    "title": "Dungeon of Pokémon",
+    "description": "A 2D pixel-art action platformer with bow, bombs, and flintlock.",
+    "story": "Deep beneath an ancient crystal cavern, a sealed message calls for anyone with a steady hand. Armed with no Poké Balls—only a wooden bow and sheer grit—Neon descends into four perilous chambers to rescue a trapped Gardevoir before the dungeon's guardian awakens.",
+    "thumbnail": "./assets/thumbnails/dungeon-of-pokemon.jpg",
+    "url": "./games/dungeon-of-pokemon/index.html"
+  },
+  {
     "id": "winter-2026-goodwills",
     "type": "site",
     "title": "Winter 2026 · Christmas & New Year 2027",
     "description": "From autumn puja lights and 3 AM exam desks to snowy horizons and glowing Indian galiyas — a cinematic goodwill chronicle.",
+    "story": "A quiet visual journey through late-night study lamps, glowing festive lanes, and winter skies—built to carry warm wishes from the final pages of 2026 into the first dawn of 2027.",
     "thumbnail": "./assets/thumbnails/winter-2026-goodwills.jpg",
     "url": "./games/winter-2026-goodwills/index.html"
   }
