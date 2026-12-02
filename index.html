@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pixelized Gems</title>
+  <meta name="description" content="Pixelized Gems — Playable browser games and fun mini-websites by Ayush." />
+  <link rel="icon" type="image/png" href="./assets/logo/pixelized-gems-logo.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+
+  <!-- Modular Stylesheets (Easy to edit individually in Antigravity) -->
+  <link rel="stylesheet" href="./css/variables.css" />
+  <link rel="stylesheet" href="./css/base.css" />
+  <link rel="stylesheet" href="./css/navbar.css" />
+  <link rel="stylesheet" href="./css/cards.css" />
+  <link rel="stylesheet" href="./css/footer.css" />
+</head>
+<body id="top">
+  <!-- Navbar -->
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand-link" href="#top" aria-label="Pixelized Gems Home">
+        <img
+          class="brand-logo"
+          src="./assets/logo/pixelized-gems-logo.png"
+          alt="Pixelized Gems Logo"
+          width="40"
+          height="40"
+        />
+        <span class="brand-name">Pixelized Gems</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Main navigation">
+        <a class="nav-link is-active" href="#top">Home</a>
+        <a class="nav-link" href="#collection">Games &amp; Sites</a>
+        <!-- Future sections: add About Us and Contact links here -->
+      </nav>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="main-content" id="collection">
+    <div class="container">
+      <section class="page-header" aria-labelledby="collection-heading">
+        <div class="page-header-row">
+          <div>
+            <h1 class="page-title" id="collection-heading">Games &amp; Mini-Sites</h1>
+            <p class="page-subtitle">Select any game or mini-website below to jump right in.</p>
+          </div>
+          <div class="filter-toggle" role="tablist" aria-label="Filter by category">
+            <button
+              class="filter-btn"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-filter="game"
+            >
+              Games
+            </button>
+            <button
+              class="filter-btn is-active"
+              type="button"
+              role="tab"
+              aria-selected="true"
+              data-filter="site"
+            >
+              Sites
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section class="projects-grid" id="projects-grid" aria-label="Games and websites catalog">
+        <!-- Populated automatically from data/projects.json -->
+      </section>
+    </div>
+  </main>
+
+  <!-- Footer -->
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p class="footer-credit">
+        <span>Created with</span>
+        <svg class="footer-heart" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+        </svg>
+        <span>by Ayush</span>
+      </p>
+      <p class="footer-copy">Pixelized Gems &copy; 2027. Copyright Reserved.</p>
+    </div>
+  </footer>
+
+  <!-- Modular Scripts -->
+  <script src="./js/config.js"></script>
+  <script src="./js/render.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
