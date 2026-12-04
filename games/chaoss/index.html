@@ -3144,6 +3144,9 @@
 
         const isBotMode = this.state.mode === "bot";
         const playerWon = isBotMode ? winnerColor === "w" : true;
+        if (playerWon && global.GemsSDK) {
+          global.GemsSDK.completeGame("chaoss");
+        }
 
         if (isBotMode && winnerColor === "b") {
           AudioEngine.playDefeat();
@@ -3545,6 +3548,10 @@
       }
     }
   })(window);
+  </script>
+  <script src="../../js/gems-sdk.js"></script>
+  <script>
+    if (window.GemsSDK) window.GemsSDK.startGame("chaoss");
   </script>
 </body>
 </html>

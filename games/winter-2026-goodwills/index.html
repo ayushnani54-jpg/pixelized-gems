@@ -2950,7 +2950,12 @@
         if (!current) return;
         const id = current.id;
         activeMood = current.dataset.mood || 'winter';
+        const wasFinale = finaleVisible;
         finaleVisible = id === 'new-year-finale';
+        if (finaleVisible && !wasFinale && !window.__pgWinterRewarded) {
+          window.__pgWinterRewarded = true;
+          if (window.GemsSDK) window.GemsSDK.completeGame('winter-2026-goodwills');
+        }
         if (id === 'santa-fireside' && isPlaying && !santaAutoPlayed) {
           santaAutoPlayed = true;
           playSantaHoHo(0.42);
@@ -3021,6 +3026,10 @@
         resizeFireworks();
       });
     })();
+  </script>
+  <script src="../../js/gems-sdk.js"></script>
+  <script>
+    if (window.GemsSDK) window.GemsSDK.startGame('winter-2026-goodwills');
   </script>
 </body>
 </html>

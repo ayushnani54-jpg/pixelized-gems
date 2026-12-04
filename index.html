@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="./css/navbar.css" />
   <link rel="stylesheet" href="./css/cards.css" />
   <link rel="stylesheet" href="./css/footer.css" />
+  <link rel="stylesheet" href="./css/account.css" />
 </head>
 <body id="top">
   <!-- Navbar -->
@@ -36,7 +37,8 @@
       <nav class="nav-links" aria-label="Main navigation">
         <a class="nav-link is-active" href="#top">Home</a>
         <a class="nav-link" href="#collection">Games &amp; Sites</a>
-        <!-- Future sections: add About Us and Contact links here -->
+        <a class="nav-link" href="#aeros-pay">Aeros Pay</a>
+        <div class="nav-auth-slot" id="nav-auth-slot"></div>
       </nav>
     </div>
   </header>
@@ -76,6 +78,24 @@
       <section class="projects-grid" id="projects-grid" aria-label="Games and websites catalog">
         <!-- Populated automatically from data/projects.json -->
       </section>
+
+      <!-- Aeros Pay Collaboration Section -->
+      <section class="aeros-collab-section" id="aeros-pay" aria-labelledby="aeros-collab-heading">
+        <div class="aeros-collab-card">
+          <div class="aeros-collab-copy">
+            <span class="aeros-collab-eyebrow">Official Crossover</span>
+            <h2 class="aeros-collab-title" id="aeros-collab-heading">Pixelized Gems &times; Aeros Pay</h2>
+            <p class="aeros-collab-desc">
+              <strong>Aeros Pay</strong> is a sovereign, closed-loop digital economy powered by Aeros currency — featuring Citizen wallets, Marketplace listings, and the Aeros Market Index (AMI). Play games and explore sites here to collect Blue Diamonds, and watch closely: <em>rare, mysterious Aeros Pay promo codes</em> drop at random for lucky players.
+            </p>
+          </div>
+          <div class="aeros-collab-actions">
+            <a class="aeros-cta-btn" href="https://aerospay.vercel.app" target="_blank" rel="noopener noreferrer">
+              Create Account on Aeros Pay &rarr;
+            </a>
+          </div>
+        </div>
+      </section>
     </div>
   </main>
 
@@ -113,8 +133,80 @@
     </div>
   </div>
 
+  <!-- Black Box Optional Account Modal -->
+  <div id="vault-modal" class="pg-modal" hidden role="dialog" aria-modal="true" aria-labelledby="vault-modal-title">
+    <div class="pg-modal-backdrop" data-vault-close></div>
+    <div class="pg-modal-card">
+      <button type="button" class="pg-modal-close" data-vault-close aria-label="Close">&times;</button>
+      <span class="blackbox-badge">Black Box Access</span>
+      <h2 class="pg-modal-title" id="vault-modal-title">Unlock Hidden Features</h2>
+      <p class="pg-modal-copy">
+        There is more inside Pixelized Gems than meets the eye. Create an optional account to unlock secret drops, mysterious rewards, and features we won&rsquo;t spoil just yet.
+      </p>
+
+      <div class="auth-tabs" role="tablist" aria-label="Account mode">
+        <button type="button" class="auth-tab is-active" role="tab" aria-selected="true" data-auth-mode="signup">Sign Up</button>
+        <button type="button" class="auth-tab" role="tab" aria-selected="false" data-auth-mode="login">Log In</button>
+      </div>
+
+      <form id="auth-form" class="auth-form">
+        <div class="auth-field">
+          <label for="auth-username">Username</label>
+          <input id="auth-username" type="text" required minlength="3" maxlength="20" pattern="[a-zA-Z0-9_-]+" placeholder="e.g. pixel_knight" autocomplete="username" />
+        </div>
+        <div class="auth-field">
+          <label for="auth-password">Password</label>
+          <input id="auth-password" type="password" required minlength="4" maxlength="100" placeholder="Enter password" autocomplete="new-password" />
+        </div>
+        <p id="auth-password-note" class="auth-note">
+          Always remember your password to access this account &mdash; there is no email recovery.
+        </p>
+        <p id="auth-error" class="auth-error" hidden></p>
+        <div class="auth-actions">
+          <button type="submit" id="auth-submit" class="auth-submit-btn">Create Account</button>
+          <button type="button" class="auth-skip-btn" data-vault-close>Hmm, not now (No Thanks)</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Profile & Vault Modal -->
+  <div id="profile-modal" class="pg-modal" hidden role="dialog" aria-modal="true" aria-labelledby="profile-username-title">
+    <div class="pg-modal-backdrop" data-profile-close></div>
+    <div class="pg-modal-card">
+      <button type="button" class="pg-modal-close" data-profile-close aria-label="Close">&times;</button>
+      <span class="blackbox-badge">Player Vault</span>
+      <h2 class="pg-modal-title" id="profile-username-title">@player</h2>
+
+      <div class="profile-stats-grid">
+        <div class="profile-stat-box">
+          <div class="profile-stat-label">Blue Diamonds</div>
+          <div class="profile-stat-value" id="profile-diamonds-val">0</div>
+        </div>
+        <div class="profile-stat-box">
+          <div class="profile-stat-label">Completed</div>
+          <div class="profile-stat-value" id="profile-games-val">0</div>
+        </div>
+      </div>
+
+      <div class="mystery-teaser">
+        <strong>Mystery &amp; Master Boxes:</strong> Keep collecting Blue Diamonds &mdash; future updates will let you exchange them for Mystery Boxes, Master Boxes, and unlockable games.
+      </div>
+
+      <h3 class="profile-section-title">Aeros Pay Promo Codes</h3>
+      <div class="promo-list" id="profile-promo-list"></div>
+
+      <div class="profile-footer-actions">
+        <a class="aeros-cta-btn" href="https://aerospay.vercel.app" target="_blank" rel="noopener noreferrer" style="padding:8px 14px;font-size:0.82rem;">Open Aeros Pay</a>
+        <button type="button" id="profile-logout-btn" class="logout-btn">Log Out</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modular Scripts -->
   <script src="./js/config.js"></script>
+  <script src="./js/gems-sdk.js"></script>
+  <script src="./js/account-ui.js"></script>
   <script src="./js/render.js"></script>
   <script src="./js/app.js"></script>
 </body>

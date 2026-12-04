@@ -193,8 +193,12 @@
     </section>
   </div>
 
+  <script src="../../js/gems-sdk.js"></script>
   <script src="config.js"></script>
   <script src="assets.js"></script>
   <script src="game.js"></script>
+  <script>
+    if (window.GemsSDK) window.GemsSDK.startGame("dungeon-of-pokemon");
+  </script>
 </body>
 </html>

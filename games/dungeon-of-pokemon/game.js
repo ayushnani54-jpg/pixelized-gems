@@ -1093,7 +1093,11 @@
 
     if (state.gardevoirFreed) {
       state.rescueTimer -= dt;
-      if (state.rescueTimer <= 0) { triggerPart1Ending(); return; }
+      if (state.rescueTimer <= 0) {
+        if (window.GemsSDK) window.GemsSDK.completeGame("dungeon-of-pokemon");
+        triggerPart1Ending();
+        return;
+      }
     }
 
     if (state.aim.active && state.aim.source === "key") {
