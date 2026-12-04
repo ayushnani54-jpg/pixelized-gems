@@ -16,5 +16,14 @@
     "story": "A quiet visual journey through late-night study lamps, glowing festive lanes, and winter skies—built to carry warm wishes from the final pages of 2026 into the first dawn of 2027.",
     "thumbnail": "./assets/thumbnails/winter-2026-goodwills.jpg",
     "url": "./games/winter-2026-goodwills/index.html"
+  },
+  {
+    "id": "chaoss",
+    "type": "game",
+    "title": "CHAOSS",
+    "description": "Chaotic chess where pieces glide freely unless blocked—and random explosions shatter the board.",
+    "story": "The Grandmaster's rules have shattered. Command your pieces anywhere across the 8x8 board, outmaneuver enemy blockers, and survive spontaneous explosions against a traditional chess AI or a friend.",
+    "thumbnail": "./assets/thumbnails/chaoss.jpg",
+    "url": "./games/chaoss/index.html"
   }
 ]

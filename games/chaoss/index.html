@@ -1,0 +1,3550 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>CHAOSS v1.0 — Chaotic Chess | Pixelized Gems</title>
+
+  <!--
+  ==============================================================================
+  PIXELIZED GEMS — INTEGRATION & ARCHITECTURE DOCUMENTATION
+  ==============================================================================
+
+  A. GAME METADATA
+  - Game Name:       CHAOSS
+  - Game ID:         chaoss
+  - Version:         1.0
+  - Category:        Strategy / Chess / Casual
+  - File Format:     Single Standalone HTML (HTML5 + CSS3 + Vanilla JS)
+  - Description:     A chaotic chess-inspired game where players move freely
+                     (subject to opponent-piece path blocking) while random
+                     explosions permanently destroy pieces.
+  - Supported Modes: Play with Bot (Easy, Normal, Hard) & Play with Friend (Local)
+  - Controls:        Mouse (click/tap) and Touch (tap, scroll-locked board)
+  - Dependencies:    NONE (Zero external scripts, fonts, images, or audio files.
+                     100% offline-capable using inline SVG + Web Audio API + Canvas)
+
+  B. INTEGRATION INSTRUCTIONS (FOR ANTIGRAVITY / PIXELIZED GEMS)
+  1. Launching:
+     - Standalone: Open `chaoss.html` directly in any modern browser.
+     - Embedded via <iframe>: Recommended for strongest style/script isolation.
+       `<iframe src="chaoss.html" style="width:100%;height:100%;border:0" allow="autoplay"></iframe>`
+       The game automatically posts lifecycle events to `window.parent` via
+       `postMessage` (`{ source: 'chaoss', type: 'ready' | 'stateChange' | 'gameOver', payload }`).
+     - Direct DOM Embedding: Copy the `#chaoss-root` container, `<style id="chaoss-styles">`,
+       and `<script id="chaoss-engine">` into your host page. Call `window.CHAOSS.init()`.
+
+  2. Initialization & Lifecycle:
+     - Auto-initializes on `DOMContentLoaded` if `#chaoss-root` exists and
+       `window.CHAOSS_AUTO_INIT !== false`.
+     - To control initialization manually from a parent app, set
+       `window.CHAOSS_AUTO_INIT = false` before loading the script, then call:
+         `CHAOSS.init({ container: document.getElementById('chaoss-root') })`
+     - Reset active match: `CHAOSS.restart()`
+     - Jump directly to a mode: `CHAOSS.start('bot', { difficulty: 'hard' })` or `CHAOSS.start('friend')`
+     - Inspect state snapshot: `CHAOSS.getState()`
+     - Clean unmount (clears timers, RAF, AudioContext, listeners): `CHAOSS.destroy()`
+
+  3. CSS & JavaScript Isolation:
+     - All CSS selectors are strictly scoped beneath `#chaoss-root` (except minimal
+       `html, body` reset which can be removed when embedding inline inside a parent shell).
+     - All CSS custom properties use the `--chaoss-` prefix to prevent token collisions.
+     - All JavaScript internals live inside a single IIFE exposing ONLY `window.CHAOSS`.
+     - No global prototype mutations, no `alert()`/`confirm()`/`prompt()`, and
+       `localStorage` calls are wrapped in `try/catch` for sandboxed iframes.
+
+  4. Future Online Multiplayer Readiness:
+     - Move execution flows through a single deterministic reducer (`applyMove`)
+       and controller abstraction (`human` | `bot`), making it straightforward
+       to plug in a `remote` WebSocket/WebRTC transport in v2.0.
+  ==============================================================================
+  -->
+
+  <style id="chaoss-styles">
+    /* =========================================================================
+       SECTION 1: DESIGN TOKENS & BASE ISOLATION
+       ========================================================================= */
+    :root {
+      --chaoss-bg-deep: #0b0d14;
+      --chaoss-bg-panel: #131724;
+      --chaoss-bg-elevated: #1b2133;
+      --chaoss-bg-card: #161b2b;
+      --chaoss-border: rgba(148, 163, 184, 0.16);
+      --chaoss-border-strong: rgba(139, 92, 246, 0.45);
+
+      --chaoss-purple: #8b5cf6;
+      --chaoss-purple-bright: #a855f7;
+      --chaoss-cyan: #38bdf8;
+      --chaoss-cyan-deep: #0284c7;
+      --chaoss-danger: #ef4444;
+      --chaoss-amber: #f59e0b;
+      --chaoss-emerald: #10b981;
+
+      --chaoss-text-primary: #f1f5f9;
+      --chaoss-text-secondary: #94a3b8;
+      --chaoss-text-muted: #64748b;
+
+      --chaoss-sq-light: #f0d9b5;
+      --chaoss-sq-dark: #b58863;
+      --chaoss-sq-selected: rgba(139, 92, 246, 0.48);
+      --chaoss-sq-last-from: rgba(246, 224, 94, 0.42);
+      --chaoss-sq-last-to: rgba(246, 224, 94, 0.58);
+
+      --chaoss-radius-sm: 8px;
+      --chaoss-radius-md: 14px;
+      --chaoss-radius-lg: 20px;
+      --chaoss-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+      --chaoss-font-sans: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      --chaoss-font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--chaoss-bg-deep);
+      color: var(--chaoss-text-primary);
+      font-family: var(--chaoss-font-sans);
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    #chaoss-root, #chaoss-root * {
+      box-sizing: border-box;
+    }
+
+    #chaoss-root {
+      position: relative;
+      min-height: 100vh;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      background:
+        radial-gradient(ellipse 80% 50% at 15% 10%, rgba(139, 92, 246, 0.16), transparent 60%),
+        radial-gradient(ellipse 70% 55% at 88% 88%, rgba(56, 189, 248, 0.13), transparent 60%),
+        var(--chaoss-bg-deep);
+      color: var(--chaoss-text-primary);
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* =========================================================================
+       SECTION 2: SCREENS & TRANSITIONS
+       ========================================================================= */
+    #chaoss-root .chaoss-screen {
+      display: none;
+      width: 100%;
+      flex: 1;
+    }
+    #chaoss-root .chaoss-screen.active {
+      display: flex;
+      animation: chaossFadeIn 0.28s ease-out;
+    }
+
+    @keyframes chaossFadeIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    /* =========================================================================
+       SECTION 3: MAIN MENU
+       ========================================================================= */
+    #chaoss-root .chaoss-menu-screen {
+      align-items: center;
+      justify-content: center;
+      padding: 24px 16px;
+    }
+
+    #chaoss-root .chaoss-menu-card {
+      width: 100%;
+      max-width: 460px;
+      background: linear-gradient(165deg, rgba(27, 33, 51, 0.94), rgba(15, 19, 31, 0.98));
+      border: 1px solid var(--chaoss-border-strong);
+      border-radius: var(--chaoss-radius-lg);
+      padding: 36px 28px 28px;
+      box-shadow: var(--chaoss-shadow), 0 0 60px rgba(139, 92, 246, 0.14);
+      text-align: center;
+      position: relative;
+      overflow: hidden;
+    }
+
+    #chaoss-root .chaoss-menu-card::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 3px;
+      background: linear-gradient(90deg, var(--chaoss-purple), var(--chaoss-cyan), var(--chaoss-purple-bright));
+    }
+
+    #chaoss-root .chaoss-badge-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(139, 92, 246, 0.15);
+      border: 1px solid rgba(139, 92, 246, 0.32);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--chaoss-cyan);
+      margin-bottom: 14px;
+    }
+
+    #chaoss-root .chaoss-logo-emblem {
+      width: 68px;
+      height: 68px;
+      margin: 0 auto 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 18px;
+      background: linear-gradient(135deg, rgba(139, 92, 246, 0.25), rgba(56, 189, 248, 0.2));
+      border: 1px solid rgba(168, 85, 247, 0.4);
+      box-shadow: 0 0 28px rgba(139, 92, 246, 0.28);
+    }
+
+    #chaoss-root .chaoss-title {
+      margin: 0;
+      font-size: clamp(2.6rem, 7vw, 3.4rem);
+      font-weight: 900;
+      letter-spacing: 0.12em;
+      background: linear-gradient(135deg, #ffffff 15%, #c4b5fd 55%, #38bdf8 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      line-height: 1.05;
+    }
+
+    #chaoss-root .chaoss-subtitle {
+      margin: 10px 0 28px;
+      font-size: 14.5px;
+      color: var(--chaoss-text-secondary);
+      line-height: 1.45;
+    }
+
+    #chaoss-root .chaoss-chaos-slider-box {
+      margin-bottom: 18px;
+      padding: 14px 16px 12px;
+      border-radius: var(--chaoss-radius-md);
+      background: rgba(11, 13, 20, 0.62);
+      border: 1px solid rgba(139, 92, 246, 0.28);
+      text-align: left;
+    }
+
+    #chaoss-root .chaoss-chaos-slider-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    #chaoss-root .chaoss-chaos-slider-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--chaoss-text-primary);
+    }
+
+    #chaoss-root .chaoss-chaos-level-badge {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: rgba(139, 92, 246, 0.2);
+      border: 1px solid rgba(168, 85, 247, 0.45);
+      color: #c4b5fd;
+    }
+
+    #chaoss-root .chaoss-chaos-range {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #38bdf8 0%, #8b5cf6 55%, #ec4899 100%);
+      outline: none;
+      cursor: pointer;
+    }
+
+    #chaoss-root .chaoss-chaos-range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #f8fafc;
+      border: 3px solid var(--chaoss-purple);
+      box-shadow: 0 0 12px rgba(139, 92, 246, 0.65);
+      cursor: pointer;
+      transition: transform 0.14s ease;
+    }
+
+    #chaoss-root .chaoss-chaos-range::-webkit-slider-thumb:hover {
+      transform: scale(1.12);
+    }
+
+    #chaoss-root .chaoss-chaos-range::-moz-range-thumb {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #f8fafc;
+      border: 3px solid var(--chaoss-purple);
+      box-shadow: 0 0 12px rgba(139, 92, 246, 0.65);
+      cursor: pointer;
+    }
+
+    #chaoss-root .chaoss-chaos-scale {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 6px;
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--chaoss-text-muted);
+    }
+
+    #chaoss-root .chaoss-menu-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    #chaoss-root .chaoss-btn {
+      appearance: none;
+      border: 1px solid var(--chaoss-border);
+      border-radius: var(--chaoss-radius-md);
+      padding: 14px 20px;
+      font-family: inherit;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--chaoss-text-primary);
+      background: var(--chaoss-bg-elevated);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      transition: transform 0.14s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+      touch-action: manipulation;
+    }
+
+    #chaoss-root .chaoss-btn:hover {
+      transform: translateY(-2px);
+      border-color: rgba(168, 85, 247, 0.55);
+      background: #222a40;
+    }
+
+    #chaoss-root .chaoss-btn:active {
+      transform: translateY(0) scale(0.98);
+    }
+
+    #chaoss-root .chaoss-btn-primary {
+      background: linear-gradient(135deg, var(--chaoss-purple), #6d28d9);
+      border-color: rgba(196, 181, 253, 0.35);
+      box-shadow: 0 8px 24px rgba(139, 92, 246, 0.35);
+    }
+
+    #chaoss-root .chaoss-btn-primary:hover {
+      background: linear-gradient(135deg, var(--chaoss-purple-bright), #7c3aed);
+      box-shadow: 0 10px 28px rgba(139, 92, 246, 0.5);
+    }
+
+    #chaoss-root .chaoss-btn-cyan {
+      background: linear-gradient(135deg, #0284c7, #0369a1);
+      border-color: rgba(125, 211, 252, 0.35);
+      box-shadow: 0 8px 24px rgba(2, 132, 199, 0.28);
+    }
+
+    #chaoss-root .chaoss-btn-cyan:hover {
+      background: linear-gradient(135deg, #0ea5e9, #0284c7);
+    }
+
+    #chaoss-root .chaoss-btn-sm {
+      padding: 8px 13px;
+      font-size: 13px;
+      border-radius: 10px;
+    }
+
+    #chaoss-root .chaoss-btn-icon {
+      padding: 8px 10px;
+      min-width: 38px;
+      height: 38px;
+      border-radius: 10px;
+    }
+
+    #chaoss-root .chaoss-menu-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    #chaoss-root .chaoss-diff-picker {
+      display: none;
+      margin-top: 4px;
+      padding: 14px;
+      border-radius: var(--chaoss-radius-md);
+      background: rgba(11, 13, 20, 0.7);
+      border: 1px solid rgba(139, 92, 246, 0.35);
+      animation: chaossFadeIn 0.2s ease-out;
+    }
+
+    #chaoss-root .chaoss-diff-picker.open {
+      display: block;
+    }
+
+    #chaoss-root .chaoss-diff-label {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--chaoss-text-secondary);
+      margin-bottom: 10px;
+    }
+
+    #chaoss-root .chaoss-diff-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    #chaoss-root .chaoss-diff-btn {
+      padding: 10px 6px;
+      border-radius: 10px;
+      border: 1px solid var(--chaoss-border);
+      background: var(--chaoss-bg-elevated);
+      color: var(--chaoss-text-primary);
+      font-family: inherit;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      transition: all 0.15s ease;
+    }
+
+    #chaoss-root .chaoss-diff-btn span {
+      font-size: 10.5px;
+      font-weight: 500;
+      color: var(--chaoss-text-secondary);
+    }
+
+    #chaoss-root .chaoss-diff-btn:hover {
+      border-color: var(--chaoss-cyan);
+      background: rgba(56, 189, 248, 0.14);
+      transform: translateY(-1px);
+    }
+
+    #chaoss-root .chaoss-menu-footer {
+      margin-top: 22px;
+      padding-top: 14px;
+      border-top: 1px solid var(--chaoss-border);
+      font-size: 11.5px;
+      color: var(--chaoss-text-muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    /* =========================================================================
+       SECTION 4: GAME SCREEN LAYOUT
+       ========================================================================= */
+    #chaoss-root .chaoss-game-screen {
+      flex-direction: column;
+      min-height: 100vh;
+    }
+
+    #chaoss-root .chaoss-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 18px;
+      background: #131724;
+      border-bottom: 1px solid var(--chaoss-border);
+      z-index: 20;
+    }
+
+    #chaoss-root .chaoss-topbar-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    #chaoss-root .chaoss-topbar-title {
+      font-size: 18px;
+      font-weight: 900;
+      letter-spacing: 0.1em;
+      background: linear-gradient(90deg, #fff, #c4b5fd, #38bdf8);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    #chaoss-root .chaoss-mode-pill {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.32);
+      color: var(--chaoss-cyan);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      white-space: nowrap;
+    }
+
+    #chaoss-root .chaoss-topbar-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    #chaoss-root .chaoss-volume-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 10px;
+      height: 38px;
+      border-radius: 10px;
+      background: var(--chaoss-bg-elevated);
+      border: 1px solid var(--chaoss-border);
+    }
+
+    #chaoss-root .chaoss-volume-slider {
+      width: 68px;
+      accent-color: var(--chaoss-purple);
+      cursor: pointer;
+    }
+
+    #chaoss-root .chaoss-main-arena {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 310px;
+      gap: 18px;
+      max-width: 1120px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 16px 18px 22px;
+      align-items: start;
+    }
+
+    #chaoss-root .chaoss-board-column {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+    }
+
+    /* =========================================================================
+       SECTION 5: PLAYER & BOT BARS + CHAT BUBBLES
+       ========================================================================= */
+    #chaoss-root .chaoss-player-bar {
+      width: 100%;
+      max-width: 560px;
+      background: var(--chaoss-bg-card);
+      border: 1px solid var(--chaoss-border);
+      border-radius: var(--chaoss-radius-md);
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: relative;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    #chaoss-root .chaoss-player-bar.active-turn {
+      border-color: var(--chaoss-cyan);
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35), 0 6px 22px rgba(56, 189, 248, 0.14);
+    }
+
+    #chaoss-root .chaoss-player-info {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+
+    #chaoss-root .chaoss-avatar {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      flex-shrink: 0;
+      background: var(--chaoss-bg-elevated);
+      border: 1px solid rgba(168, 85, 247, 0.38);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    #chaoss-root .chaoss-player-meta {
+      min-width: 0;
+    }
+
+    #chaoss-root .chaoss-player-name-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    #chaoss-root .chaoss-player-name {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--chaoss-text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    #chaoss-root .chaoss-turn-dot {
+      display: none;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.2);
+      color: var(--chaoss-cyan);
+    }
+
+    #chaoss-root .chaoss-player-bar.active-turn .chaoss-turn-dot {
+      display: inline-block;
+    }
+
+    #chaoss-root .chaoss-captured-strip {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 2px;
+      margin-top: 3px;
+      min-height: 18px;
+      font-size: 12px;
+      color: var(--chaoss-text-muted);
+    }
+
+    #chaoss-root .chaoss-captured-mini {
+      width: 16px;
+      height: 16px;
+      display: inline-flex;
+      opacity: 0.88;
+    }
+
+    #chaoss-root .chaoss-piece-counter {
+      flex-shrink: 0;
+      text-align: right;
+    }
+
+    #chaoss-root .chaoss-piece-count-num {
+      font-size: 20px;
+      font-weight: 900;
+      font-family: var(--chaoss-font-mono);
+      line-height: 1;
+      color: var(--chaoss-text-primary);
+    }
+
+    #chaoss-root .chaoss-piece-count-lbl {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--chaoss-text-muted);
+      margin-top: 2px;
+    }
+
+    /* Bot Chat Bubble */
+    #chaoss-root .chaoss-chat-bubble-wrap {
+      width: 100%;
+      max-width: 560px;
+      min-height: 0;
+      display: flex;
+      justify-content: flex-start;
+      padding-left: 16px;
+      pointer-events: none;
+    }
+
+    #chaoss-root .chaoss-chat-bubble {
+      display: none;
+      position: relative;
+      max-width: 440px;
+      background: linear-gradient(135deg, #251c45, #1b2440);
+      border: 1px solid rgba(168, 85, 247, 0.55);
+      border-radius: 14px;
+      padding: 9px 14px;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: #f8fafc;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+      animation: chaossBubblePop 0.48s cubic-bezier(0.22, 1.15, 0.36, 1);
+    }
+
+    #chaoss-root .chaoss-chat-bubble.visible {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    #chaoss-root .chaoss-chat-bubble::before {
+      content: "";
+      position: absolute;
+      top: -7px;
+      left: 18px;
+      width: 12px;
+      height: 12px;
+      background: #231e44;
+      border-left: 1px solid rgba(168, 85, 247, 0.55);
+      border-top: 1px solid rgba(168, 85, 247, 0.55);
+      transform: rotate(45deg);
+    }
+
+    #chaoss-root .chaoss-chat-bubble.rage {
+      border-color: rgba(239, 68, 68, 0.7);
+      background: linear-gradient(135deg, #3b1526, #241835);
+    }
+
+    @keyframes chaossBubblePop {
+      from { opacity: 0; transform: translateY(-6px) scale(0.92); }
+      to   { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    /* =========================================================================
+       SECTION 6: CHESSBOARD & FX OVERLAY
+       ========================================================================= */
+    #chaoss-root .chaoss-board-stage {
+      position: relative;
+      width: min(92vw, 60vh, 560px);
+      height: min(92vw, 60vh, 560px);
+      border-radius: 14px;
+      padding: 7px;
+      background: linear-gradient(145deg, #5c3d28, #3a2417);
+      border: 1px solid rgba(212, 175, 132, 0.32);
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.58);
+      touch-action: none;
+      contain: layout style;
+    }
+
+    #chaoss-root .chaoss-board-stage.shake {
+      animation: chaossScreenShake 0.90s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+    }
+
+    @keyframes chaossScreenShake {
+      0%, 100% { transform: translate3d(0, 0, 0); }
+      12% { transform: translate3d(-8px, -5px, 0) rotate(-0.8deg); }
+      25% { transform: translate3d(9px, 6px, 0) rotate(0.9deg); }
+      38% { transform: translate3d(-7px, 5px, 0) rotate(-0.6deg); }
+      52% { transform: translate3d(6px, -6px, 0) rotate(0.6deg); }
+      68% { transform: translate3d(-4px, 3px, 0) rotate(-0.3deg); }
+      84% { transform: translate3d(3px, -2px, 0); }
+    }
+
+    #chaoss-root .chaoss-board-grid {
+      width: 100%;
+      height: 100%;
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      grid-template-rows: repeat(8, 1fr);
+      border-radius: 9px;
+      overflow: hidden;
+      position: relative;
+    }
+
+    #chaoss-root .chaoss-square {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background-color 0.12s ease;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    #chaoss-root .chaoss-square.light { background-color: var(--chaoss-sq-light); }
+    #chaoss-root .chaoss-square.dark  { background-color: var(--chaoss-sq-dark); }
+
+    #chaoss-root .chaoss-square.last-from::before,
+    #chaoss-root .chaoss-square.last-to::before,
+    #chaoss-root .chaoss-square.selected::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    #chaoss-root .chaoss-square.last-from::before {
+      background: var(--chaoss-sq-last-from);
+    }
+    #chaoss-root .chaoss-square.last-to::before {
+      background: var(--chaoss-sq-last-to);
+    }
+
+    /* Selection indicator ONLY on the selected piece itself (NO legal move hints!) */
+    #chaoss-root .chaoss-square.selected::before {
+      background: var(--chaoss-sq-selected);
+      box-shadow: inset 0 0 0 3px #c084fc;
+    }
+
+    /* Blocking piece feedback pulse */
+    #chaoss-root .chaoss-square.blocked-flash {
+      animation: chaossBlockedPulse 0.45s ease-out;
+    }
+
+    @keyframes chaossBlockedPulse {
+      0%   { box-shadow: inset 0 0 0 4px #ef4444, inset 0 0 24px rgba(239, 68, 68, 0.75); }
+      50%  { box-shadow: inset 0 0 0 4px #f97316, inset 0 0 18px rgba(239, 68, 68, 0.55); }
+      100% { box-shadow: none; }
+    }
+
+    /* Explosion warning pulse */
+    #chaoss-root .chaoss-square.explosion-warning {
+      animation: chaossWarnFlash 0.14s ease-in-out infinite alternate;
+      z-index: 4;
+    }
+
+    @keyframes chaossWarnFlash {
+      from { box-shadow: inset 0 0 0 4px #f59e0b, inset 0 0 22px rgba(245, 158, 11, 0.75); }
+      to   { box-shadow: inset 0 0 0 4px #ef4444, inset 0 0 32px rgba(239, 68, 68, 0.95); }
+    }
+
+    /* Piece wrapper — GPU-composited layer for locked 60fps movement */
+    #chaoss-root .chaoss-piece {
+      position: relative;
+      z-index: 2;
+      width: 84%;
+      height: 84%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      will-change: transform;
+      transform: translate3d(0, 0, 0);
+      transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    #chaoss-root .chaoss-square.selected .chaoss-piece {
+      transform: translate3d(0, -4px, 0) scale(1.08);
+    }
+
+    #chaoss-root .chaoss-piece.exploding {
+      animation: chaossPieceExplode 0.78s ease-out forwards;
+    }
+
+    @keyframes chaossPieceExplode {
+      0%   { transform: scale(1); opacity: 1; }
+      42%  { transform: scale(1.45) rotate(12deg); opacity: 0.95; }
+      100% { transform: scale(0.1) rotate(-24deg); opacity: 0; }
+    }
+
+    /* Board coordinates — high contrast on classic wood squares */
+    #chaoss-root .chaoss-coord-rank,
+    #chaoss-root .chaoss-coord-file {
+      position: absolute;
+      font-size: 10px;
+      font-weight: 800;
+      font-family: var(--chaoss-font-mono);
+      pointer-events: none;
+      opacity: 0.82;
+    }
+    #chaoss-root .chaoss-square.light .chaoss-coord-rank,
+    #chaoss-root .chaoss-square.light .chaoss-coord-file { color: #7c5233; }
+    #chaoss-root .chaoss-square.dark .chaoss-coord-rank,
+    #chaoss-root .chaoss-square.dark .chaoss-coord-file { color: #f4e4c9; }
+    #chaoss-root .chaoss-coord-rank { top: 2px; left: 4px; }
+    #chaoss-root .chaoss-coord-file { bottom: 2px; right: 4px; }
+
+    /* Particle Canvas overlay */
+    #chaoss-root #chaoss-fx-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 15;
+      border-radius: 14px;
+    }
+
+    /* Chaos Event Banner Toast */
+    #chaoss-root .chaoss-event-toast {
+      position: absolute;
+      left: 50%;
+      top: 14px;
+      transform: translateX(-50%) translateY(-14px);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 25;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 10px 16px;
+      border-radius: 12px;
+      font-size: 13.5px;
+      font-weight: 800;
+      text-align: center;
+      color: #fff;
+      background: linear-gradient(135deg, rgba(239, 68, 68, 0.96), rgba(217, 119, 6, 0.96));
+      border: 1px solid rgba(254, 215, 170, 0.65);
+      box-shadow: 0 12px 32px rgba(239, 68, 68, 0.45);
+      transition: opacity 0.22s ease, transform 0.22s ease;
+    }
+
+    #chaoss-root .chaoss-event-toast.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    #chaoss-root .chaoss-event-toast.info-toast {
+      background: linear-gradient(135deg, rgba(30, 41, 59, 0.96), rgba(51, 65, 85, 0.96));
+      border-color: rgba(248, 113, 113, 0.65);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+    }
+
+    /* =========================================================================
+       SECTION 7: SIDE PANEL (STATUS + MOVE HISTORY)
+       ========================================================================= */
+    #chaoss-root .chaoss-side-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      width: 100%;
+    }
+
+    #chaoss-root .chaoss-panel-card {
+      background: var(--chaoss-bg-card);
+      border: 1px solid var(--chaoss-border);
+      border-radius: var(--chaoss-radius-md);
+      padding: 14px 16px;
+    }
+
+    #chaoss-root .chaoss-panel-heading {
+      font-size: 11.5px;
+      font-weight: 800;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--chaoss-text-secondary);
+      margin: 0 0 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    #chaoss-root .chaoss-status-banner {
+      padding: 11px 12px;
+      border-radius: 10px;
+      background: rgba(139, 92, 246, 0.12);
+      border: 1px solid rgba(139, 92, 246, 0.3);
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--chaoss-text-primary);
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    #chaoss-root .chaoss-status-indicator {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--chaoss-cyan);
+      box-shadow: 0 0 10px var(--chaoss-cyan);
+      flex-shrink: 0;
+    }
+
+    #chaoss-root .chaoss-stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    #chaoss-root .chaoss-stat-box {
+      background: rgba(11, 13, 20, 0.55);
+      border: 1px solid var(--chaoss-border);
+      border-radius: 10px;
+      padding: 8px 6px;
+      text-align: center;
+    }
+
+    #chaoss-root .chaoss-stat-val {
+      font-size: 17px;
+      font-weight: 800;
+      font-family: var(--chaoss-font-mono);
+      color: var(--chaoss-text-primary);
+    }
+
+    #chaoss-root .chaoss-stat-lbl {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--chaoss-text-muted);
+      margin-top: 2px;
+    }
+
+    #chaoss-root .chaoss-history-list {
+      max-height: 310px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding-right: 4px;
+    }
+
+    #chaoss-root .chaoss-history-list::-webkit-scrollbar {
+      width: 5px;
+    }
+    #chaoss-root .chaoss-history-list::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.25);
+      border-radius: 999px;
+    }
+
+    #chaoss-root .chaoss-history-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 9px;
+      border-radius: 8px;
+      background: rgba(11, 13, 20, 0.48);
+      font-size: 12.5px;
+      font-family: var(--chaoss-font-mono);
+      color: var(--chaoss-text-secondary);
+    }
+
+    #chaoss-root .chaoss-history-item.explosion-log {
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #fca5a5;
+      font-family: var(--chaoss-font-sans);
+      font-weight: 600;
+    }
+
+    #chaoss-root .chaoss-history-item.capture-log strong {
+      color: var(--chaoss-cyan);
+    }
+
+    #chaoss-root .chaoss-history-empty {
+      font-size: 12.5px;
+      color: var(--chaoss-text-muted);
+      text-align: center;
+      padding: 18px 8px;
+    }
+
+    /* =========================================================================
+       SECTION 8: MODALS (HOW TO PLAY, SETTINGS, VICTORY)
+       ========================================================================= */
+    #chaoss-root .chaoss-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(6, 8, 14, 0.78);
+      backdrop-filter: blur(6px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 100;
+    }
+
+    #chaoss-root .chaoss-modal-backdrop.open {
+      display: flex;
+      animation: chaossFadeIn 0.2s ease-out;
+    }
+
+    #chaoss-root .chaoss-modal {
+      width: 100%;
+      max-width: 540px;
+      max-height: 88vh;
+      overflow-y: auto;
+      background: linear-gradient(165deg, #1b2135, #111524);
+      border: 1px solid var(--chaoss-border-strong);
+      border-radius: var(--chaoss-radius-lg);
+      padding: 24px;
+      box-shadow: var(--chaoss-shadow);
+    }
+
+    #chaoss-root .chaoss-modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--chaoss-border);
+    }
+
+    #chaoss-root .chaoss-modal-title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 800;
+      color: var(--chaoss-text-primary);
+    }
+
+    #chaoss-root .chaoss-info-section {
+      margin-bottom: 14px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: rgba(11, 13, 20, 0.55);
+      border: 1px solid var(--chaoss-border);
+    }
+
+    #chaoss-root .chaoss-info-section h4 {
+      margin: 0 0 6px;
+      font-size: 13.5px;
+      font-weight: 800;
+      color: var(--chaoss-cyan);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    #chaoss-root .chaoss-info-section p,
+    #chaoss-root .chaoss-info-section li {
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.5;
+      color: var(--chaoss-text-secondary);
+    }
+
+    #chaoss-root .chaoss-info-section ul {
+      margin: 6px 0 0;
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    #chaoss-root .chaoss-setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 12px 0;
+      border-bottom: 1px solid var(--chaoss-border);
+    }
+
+    #chaoss-root .chaoss-setting-row:last-child {
+      border-bottom: none;
+    }
+
+    #chaoss-root .chaoss-setting-label {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--chaoss-text-primary);
+    }
+
+    #chaoss-root .chaoss-setting-sub {
+      font-size: 12px;
+      color: var(--chaoss-text-muted);
+      margin-top: 2px;
+    }
+
+    #chaoss-root .chaoss-toggle {
+      position: relative;
+      width: 46px;
+      height: 26px;
+      border-radius: 999px;
+      background: #2b344d;
+      border: 1px solid var(--chaoss-border);
+      cursor: pointer;
+      transition: background 0.18s ease;
+      flex-shrink: 0;
+    }
+
+    #chaoss-root .chaoss-toggle.on {
+      background: var(--chaoss-purple);
+      border-color: rgba(196, 181, 253, 0.5);
+    }
+
+    #chaoss-root .chaoss-toggle::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #fff;
+      transition: transform 0.18s ease;
+    }
+
+    #chaoss-root .chaoss-toggle.on::after {
+      transform: translateX(20px);
+    }
+
+    /* Victory Modal */
+    #chaoss-root .chaoss-victory-card {
+      text-align: center;
+      max-width: 420px;
+    }
+
+    #chaoss-root .chaoss-victory-badge {
+      width: 72px;
+      height: 72px;
+      margin: 0 auto 14px;
+      border-radius: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 34px;
+      background: linear-gradient(135deg, rgba(139, 92, 246, 0.28), rgba(56, 189, 248, 0.25));
+      border: 1px solid rgba(168, 85, 247, 0.5);
+    }
+
+    #chaoss-root .chaoss-victory-title {
+      margin: 0;
+      font-size: 28px;
+      font-weight: 900;
+      letter-spacing: 0.04em;
+    }
+
+    #chaoss-root .chaoss-victory-sub {
+      margin: 8px 0 20px;
+      font-size: 14px;
+      color: var(--chaoss-text-secondary);
+    }
+
+    #chaoss-root .chaoss-victory-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 20px;
+    }
+
+    /* =========================================================================
+       SECTION 9: RESPONSIVE BREAKPOINTS (MOBILE & TABLET)
+       ========================================================================= */
+    @media (max-width: 900px) {
+      #chaoss-root .chaoss-main-arena {
+        grid-template-columns: 1fr;
+        padding: 10px 12px 18px;
+        gap: 12px;
+      }
+
+      #chaoss-root .chaoss-board-stage {
+        width: min(94vw, 56vh, 520px);
+        height: min(94vw, 56vh, 520px);
+      }
+
+      #chaoss-root .chaoss-side-panel {
+        max-width: 520px;
+        margin: 0 auto;
+      }
+
+      #chaoss-root .chaoss-history-list {
+        max-height: 160px;
+      }
+    }
+
+    @media (max-width: 540px) {
+      #chaoss-root .chaoss-topbar {
+        padding: 8px 10px;
+        gap: 6px;
+      }
+
+      #chaoss-root .chaoss-topbar-title {
+        font-size: 15px;
+      }
+
+      #chaoss-root .chaoss-mode-pill {
+        display: none;
+      }
+
+      #chaoss-root .chaoss-topbar-controls {
+        gap: 5px;
+        flex-wrap: nowrap;
+      }
+
+      #chaoss-root .chaoss-btn-icon {
+        min-width: 34px;
+        height: 34px;
+        padding: 6px;
+      }
+
+      #chaoss-root .chaoss-btn-sm {
+        padding: 6px 9px;
+        font-size: 12px;
+      }
+
+      #chaoss-root .chaoss-volume-wrap {
+        display: none;
+      }
+
+      #chaoss-root .chaoss-player-bar {
+        padding: 8px 10px;
+      }
+
+      #chaoss-root .chaoss-avatar {
+        width: 36px;
+        height: 36px;
+      }
+
+      #chaoss-root .chaoss-menu-card {
+        padding: 26px 18px 22px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="chaoss-root">
+    <!-- ==================== MAIN MENU SCREEN ==================== -->
+    <section id="chaoss-menu-screen" class="chaoss-screen chaoss-menu-screen active" aria-label="Main Menu">
+      <div class="chaoss-menu-card">
+        <div class="chaoss-badge-row">Pixelized Gems &bull; v1.0</div>
+        <div class="chaoss-logo-emblem" aria-hidden="true">
+          <svg width="42" height="42" viewBox="0 0 48 48" fill="none">
+            <path d="M15 38h18l-2-6H17l-2 6Z" fill="#c4b5fd"/>
+            <path d="M18 30h12l2-11-5 3-3-8-3 8-5-3 2 11Z" fill="#f8fafc" stroke="#8b5cf6" stroke-width="2" stroke-linejoin="round"/>
+            <circle cx="24" cy="11" r="2.8" fill="#38bdf8"/>
+            <path d="M36 9l2.5 5 5 1-3.8 3.2.9 5.3-4.6-2.6-4.6 2.6.9-5.3L28.5 15l5-1L36 9Z" fill="#f59e0b"/>
+          </svg>
+        </div>
+        <h1 class="chaoss-title">CHAOSS</h1>
+        <p class="chaoss-subtitle">Chess was never supposed to be this chaotic.</p>
+        <p style="margin:-14px auto 16px;font-size:12.5px;line-height:1.5;color:var(--chaoss-text-secondary);max-width:340px;">
+          The Grandmaster's rules have shattered. Glide any piece across the board—unless an enemy blocks your path—and brace for spontaneous explosions.
+        </p>
+
+        <div class="chaoss-chaos-slider-box">
+          <div class="chaoss-chaos-slider-head">
+            <label for="chaoss-menu-chaos-slider" class="chaoss-chaos-slider-title">Select Difficulty of CHAOSS</label>
+            <span id="chaoss-menu-chaos-badge" class="chaoss-chaos-level-badge">Low</span>
+          </div>
+          <input id="chaoss-menu-chaos-slider" class="chaoss-chaos-range" type="range" min="1" max="5" step="1" value="2" aria-label="Select Difficulty of CHAOSS" />
+          <div class="chaoss-chaos-scale">
+            <span>Mild</span>
+            <span>Low</span>
+            <span>Medium</span>
+            <span>High</span>
+            <span>Insane</span>
+          </div>
+        </div>
+
+        <div class="chaoss-menu-actions">
+          <button id="chaoss-btn-bot" class="chaoss-btn chaoss-btn-primary" type="button">
+            <span>PLAY WITH BOT</span>
+          </button>
+
+          <div id="chaoss-diff-picker" class="chaoss-diff-picker" aria-label="Select Bot Difficulty">
+            <div class="chaoss-diff-label">Select Bot Difficulty (Traditional Chess AI)</div>
+            <div class="chaoss-diff-grid">
+              <button class="chaoss-diff-btn" data-difficulty="easy" type="button">
+                Easy
+                <span>Casual</span>
+              </button>
+              <button class="chaoss-diff-btn" data-difficulty="normal" type="button">
+                Normal
+                <span>Tactical</span>
+              </button>
+              <button class="chaoss-diff-btn" data-difficulty="hard" type="button">
+                Hard
+                <span>Minimax</span>
+              </button>
+            </div>
+          </div>
+
+          <button id="chaoss-btn-friend" class="chaoss-btn chaoss-btn-cyan" type="button">
+            <span>PLAY WITH FRIEND</span>
+          </button>
+
+          <div class="chaoss-menu-row">
+            <button id="chaoss-btn-info" class="chaoss-btn" type="button">HOW TO PLAY</button>
+            <button id="chaoss-btn-settings" class="chaoss-btn" type="button">SETTINGS</button>
+          </div>
+
+          <a href="../../index.html" class="chaoss-btn" style="text-decoration:none;font-size:12.5px;color:var(--chaoss-text-secondary);">
+            <span>&larr; BACK TO PIXELIZED GEMS</span>
+          </a>
+        </div>
+
+        <div class="chaoss-menu-footer">
+          <span>Local Multiplayer &amp; AI Bot</span>
+          <span>CHAOSS Engine 1.0</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== GAME SCREEN ==================== -->
+    <section id="chaoss-game-screen" class="chaoss-screen chaoss-game-screen" aria-label="Game Board">
+      <header class="chaoss-topbar">
+        <div class="chaoss-topbar-brand">
+          <span class="chaoss-topbar-title">CHAOSS</span>
+          <span id="chaoss-mode-pill" class="chaoss-mode-pill">VS BOT</span>
+        </div>
+
+        <div class="chaoss-topbar-controls">
+          <div class="chaoss-volume-wrap" title="Volume">
+            <span style="font-size:12px;color:var(--chaoss-text-secondary);">Vol</span>
+            <input id="chaoss-vol-slider" class="chaoss-volume-slider" type="range" min="0" max="100" value="70" aria-label="Master Volume" />
+          </div>
+          <button id="chaoss-btn-mute" class="chaoss-btn chaoss-btn-icon" type="button" title="Mute / Unmute" aria-label="Toggle Sound">🔊</button>
+          <button id="chaoss-btn-game-settings" class="chaoss-btn chaoss-btn-icon" type="button" title="Settings" aria-label="Settings">⚙️</button>
+          <button id="chaoss-btn-game-info" class="chaoss-btn chaoss-btn-icon" type="button" title="How to Play" aria-label="How to Play">?</button>
+          <button id="chaoss-btn-restart" class="chaoss-btn chaoss-btn-sm" type="button">Restart</button>
+          <button id="chaoss-btn-exit" class="chaoss-btn chaoss-btn-sm" type="button">Menu</button>
+          <a href="../../index.html" class="chaoss-btn chaoss-btn-sm" style="text-decoration:none;">&larr; Hub</a>
+        </div>
+      </header>
+
+      <main class="chaoss-main-arena">
+        <div class="chaoss-board-column">
+          <!-- Opponent Bar (Black) -->
+          <div id="chaoss-top-bar" class="chaoss-player-bar">
+            <div class="chaoss-player-info">
+              <div id="chaoss-top-avatar" class="chaoss-avatar" aria-hidden="true"></div>
+              <div class="chaoss-player-meta">
+                <div class="chaoss-player-name-row">
+                  <span id="chaoss-top-name" class="chaoss-player-name">CHAOSS-9000</span>
+                  <span class="chaoss-turn-dot">TURN</span>
+                </div>
+                <div id="chaoss-top-captured" class="chaoss-captured-strip"></div>
+              </div>
+            </div>
+            <div class="chaoss-piece-counter">
+              <div id="chaoss-top-count" class="chaoss-piece-count-num">16</div>
+              <div class="chaoss-piece-count-lbl">Pieces</div>
+            </div>
+          </div>
+
+          <!-- Bot Chat Bubble -->
+          <div id="chaoss-chat-wrap" class="chaoss-chat-bubble-wrap" aria-live="polite">
+            <div id="chaoss-chat-bubble" class="chaoss-chat-bubble"></div>
+          </div>
+
+          <!-- 8x8 Chessboard + FX Canvas -->
+          <div id="chaoss-board-stage" class="chaoss-board-stage">
+            <div id="chaoss-event-toast" class="chaoss-event-toast" role="status" aria-live="assertive"></div>
+            <div id="chaoss-board-grid" class="chaoss-board-grid" role="grid" aria-label="CHAOSS Chessboard"></div>
+            <canvas id="chaoss-fx-canvas" aria-hidden="true"></canvas>
+          </div>
+
+          <!-- Player Bar (White) -->
+          <div id="chaoss-bottom-bar" class="chaoss-player-bar active-turn">
+            <div class="chaoss-player-info">
+              <div id="chaoss-bottom-avatar" class="chaoss-avatar" aria-hidden="true"></div>
+              <div class="chaoss-player-meta">
+                <div class="chaoss-player-name-row">
+                  <span id="chaoss-bottom-name" class="chaoss-player-name">You (White)</span>
+                  <span class="chaoss-turn-dot">TURN</span>
+                </div>
+                <div id="chaoss-bottom-captured" class="chaoss-captured-strip"></div>
+              </div>
+            </div>
+            <div class="chaoss-piece-counter">
+              <div id="chaoss-bottom-count" class="chaoss-piece-count-num">16</div>
+              <div class="chaoss-piece-count-lbl">Pieces</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Side Panel -->
+        <aside class="chaoss-side-panel">
+          <div class="chaoss-panel-card">
+            <h3 class="chaoss-panel-heading">
+              <span>Match Status</span>
+              <span id="chaoss-turn-counter">Turn 1</span>
+            </h3>
+            <div class="chaoss-status-banner">
+              <span id="chaoss-status-dot" class="chaoss-status-indicator"></span>
+              <span id="chaoss-status-text">White's Turn</span>
+            </div>
+            <div class="chaoss-stats-grid">
+              <div class="chaoss-stat-box">
+                <div id="chaoss-stat-moves" class="chaoss-stat-val">0</div>
+                <div class="chaoss-stat-lbl">Moves</div>
+              </div>
+              <div class="chaoss-stat-box">
+                <div id="chaoss-stat-captures" class="chaoss-stat-val">0</div>
+                <div class="chaoss-stat-lbl">Captures</div>
+              </div>
+              <div class="chaoss-stat-box">
+                <div id="chaoss-stat-explosions" class="chaoss-stat-val">0</div>
+                <div class="chaoss-stat-lbl">Explosions</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="chaoss-panel-card">
+            <h3 class="chaoss-panel-heading">
+              <span>Move History</span>
+              <span style="font-size:10px;color:var(--chaoss-text-muted);">Live Log</span>
+            </h3>
+            <div id="chaoss-history-list" class="chaoss-history-list">
+              <div class="chaoss-history-empty">Select any of your pieces and tap a destination square.</div>
+            </div>
+          </div>
+        </aside>
+      </main>
+    </section>
+
+    <!-- ==================== HOW TO PLAY MODAL ==================== -->
+    <div id="chaoss-modal-info" class="chaoss-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="chaoss-info-title">
+      <div class="chaoss-modal">
+        <div class="chaoss-modal-header">
+          <h2 id="chaoss-info-title" class="chaoss-modal-title">How to Play CHAOSS</h2>
+          <button class="chaoss-btn chaoss-btn-icon chaoss-modal-close" data-close="chaoss-modal-info" type="button" aria-label="Close">✕</button>
+        </div>
+
+        <div class="chaoss-info-section">
+          <h4>What is CHAOSS?</h4>
+          <p>CHAOSS looks like normal chess, but throws traditional movement restrictions out the window. Move freely, outmaneuver blockers, and survive random piece explosions.</p>
+        </div>
+
+        <div class="chaoss-info-section">
+          <h4>Unrestricted Movement &amp; Blocking Rule</h4>
+          <ul>
+            <li>Select any of your pieces and tap <strong>any square</strong> on the board — no move-hint dots will guide you.</li>
+            <li>Pawns can move sideways, kings can fly across the board, rooks can slice diagonally.</li>
+            <li>You <strong>cannot</strong> land on or capture your own pieces.</li>
+            <li><strong>Special Blocking Rule:</strong> If an opponent's piece stands in the path between your piece and your target square, you cannot jump through it. Capture or clear the blocker first.</li>
+          </ul>
+        </div>
+
+        <div class="chaoss-info-section">
+          <h4>Capturing &amp; How to Win</h4>
+          <p>There is <strong>no check, no checkmate, no castling, and no en passant</strong>. The King is just another piece. You win immediately when your opponent has <strong>zero pieces left</strong> on the board.</p>
+        </div>
+
+        <div class="chaoss-info-section">
+          <h4>Random Explosions</h4>
+          <p>At unpredictable intervals (never consecutively), a piece belonging to a chaotic-movement player can randomly self-destruct and vanish permanently. Bot pieces follow traditional chess and <strong>never</strong> explode. If a player's final piece explodes, the match ends immediately.</p>
+        </div>
+
+        <div class="chaoss-info-section">
+          <h4>Game Modes</h4>
+          <ul>
+            <li><strong>Play with Bot:</strong> You use CHAOSS unrestricted movement while the AI Bot strictly follows <strong>traditional chess rules</strong> (Easy, Normal, or Hard).</li>
+            <li><strong>Play with Friend:</strong> Local two-player pass-and-play on the same device. Both players use CHAOSS unrestricted movement and face random explosions.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== SETTINGS MODAL ==================== -->
+    <div id="chaoss-modal-settings" class="chaoss-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="chaoss-settings-title">
+      <div class="chaoss-modal">
+        <div class="chaoss-modal-header">
+          <h2 id="chaoss-settings-title" class="chaoss-modal-title">Game Settings</h2>
+          <button class="chaoss-btn chaoss-btn-icon chaoss-modal-close" data-close="chaoss-modal-settings" type="button" aria-label="Close">✕</button>
+        </div>
+
+        <div class="chaoss-setting-row">
+          <div>
+            <div class="chaoss-setting-label">Sound Effects</div>
+            <div class="chaoss-setting-sub">Synthesized Web Audio SFX</div>
+          </div>
+          <button id="chaoss-set-sound" class="chaoss-toggle on" type="button" role="switch" aria-checked="true"></button>
+        </div>
+
+        <div class="chaoss-setting-row">
+          <div>
+            <div class="chaoss-setting-label">Master Volume (<span id="chaoss-set-vol-val">70%</span>)</div>
+            <div class="chaoss-setting-sub">Adjust audio loudness</div>
+          </div>
+          <input id="chaoss-set-vol" type="range" min="0" max="100" value="70" style="width:130px;accent-color:var(--chaoss-purple);" />
+        </div>
+
+        <div class="chaoss-setting-row">
+          <div>
+            <div class="chaoss-setting-label">Difficulty of CHAOSS (<span id="chaoss-set-chaos-val">Low</span>)</div>
+            <div class="chaoss-setting-sub">Controls overall CHAOSS intensity</div>
+          </div>
+          <input id="chaoss-set-chaos" type="range" min="1" max="5" step="1" value="2" style="width:130px;accent-color:var(--chaoss-purple);" aria-label="Difficulty of CHAOSS" />
+        </div>
+
+        <div class="chaoss-setting-row">
+          <div>
+            <div class="chaoss-setting-label">Screen Shake</div>
+            <div class="chaoss-setting-sub">Board impact motion effects</div>
+          </div>
+          <button id="chaoss-set-shake" class="chaoss-toggle on" type="button" role="switch" aria-checked="true"></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== VICTORY MODAL ==================== -->
+    <div id="chaoss-modal-victory" class="chaoss-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="chaoss-victory-title">
+      <div class="chaoss-modal chaoss-victory-card">
+        <div id="chaoss-victory-badge" class="chaoss-victory-badge">🏆</div>
+        <h2 id="chaoss-victory-title" class="chaoss-victory-title">WHITE WINS!</h2>
+        <p id="chaoss-victory-sub" class="chaoss-victory-sub">All opponent pieces have been eliminated.</p>
+
+        <div class="chaoss-stats-grid">
+          <div class="chaoss-stat-box">
+            <div id="chaoss-vic-turns" class="chaoss-stat-val">0</div>
+            <div class="chaoss-stat-lbl">Moves</div>
+          </div>
+          <div class="chaoss-stat-box">
+            <div id="chaoss-vic-captures" class="chaoss-stat-val">0</div>
+            <div class="chaoss-stat-lbl">Captures</div>
+          </div>
+          <div class="chaoss-stat-box">
+            <div id="chaoss-vic-explosions" class="chaoss-stat-val">0</div>
+            <div class="chaoss-stat-lbl">Explosions</div>
+          </div>
+        </div>
+
+        <div class="chaoss-victory-actions">
+          <button id="chaoss-btn-play-again" class="chaoss-btn chaoss-btn-primary" type="button">Play Again</button>
+          <button id="chaoss-btn-vic-menu" class="chaoss-btn" type="button">Return to Menu</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script id="chaoss-engine">
+  (function (global) {
+    "use strict";
+
+    /* =========================================================================
+       SECTION 1: GAME METADATA & CONFIGURATION
+       ========================================================================= */
+    const METADATA = Object.freeze({
+      name: "CHAOSS",
+      id: "chaoss",
+      version: "1.0",
+      category: "Strategy / Chess / Casual",
+      fileFormat: "Single HTML",
+      description: "A chaotic chess-inspired game where players can move freely while random explosions destroy pieces.",
+      supportedModes: ["bot", "friend"],
+      controls: ["mouse", "touch"],
+      dependencies: []
+    });
+
+    const DEFAULT_CONFIG = {
+      audio: {
+        enabled: true,
+        volume: 0.7
+      },
+      chaosLevel: 2,           // 1=Mild, 2=Low, 3=Medium, 4=High, 5=Insane
+      explosions: {
+        enabled: true,
+        chancePerTurn: 0.10,   // Controlled by Difficulty of CHAOSS slider (or Settings)
+        cooldownTurns: 2,      // 0 on High/Insane allows consecutive events
+        minTurnBeforeFirst: 2, // Let players make at least 2 moves before first boom
+        warningMs: 950,        // Slower, super-readable warning phase
+        explodeMs: 850         // Smooth, dramatic dissolve phase
+      },
+      visuals: {
+        screenShake: true,
+        moveGlideMs: 300       // Compositor-thread 60fps piece glide
+      },
+      bot: {
+        thinkDelayMs: 1050     // Relaxed, readable bot response pace
+      }
+    };
+
+    const CHAOS_LEVELS = {
+      1: { label: "Mild",   chance: 0.06, cooldown: 3 },
+      2: { label: "Low",    chance: 0.10, cooldown: 2 },
+      3: { label: "Medium", chance: 0.18, cooldown: 1 },
+      4: { label: "High",   chance: 0.28, cooldown: 0 },
+      5: { label: "Insane", chance: 0.42, cooldown: 0 }
+    };
+
+    const PIECE_NAMES = {
+      K: "King",
+      Q: "Queen",
+      R: "Rook",
+      B: "Bishop",
+      N: "Knight",
+      P: "Pawn"
+    };
+
+    const PIECE_VALUES = {
+      P: 100,
+      N: 320,
+      B: 330,
+      R: 500,
+      Q: 900,
+      K: 420 // In CHAOSS, King is a regular piece with solid mobility/value
+    };
+
+    const FILES = ["a", "b", "c", "d", "e", "f", "g", "h"];
+
+    function toAlgebraic(r, c) {
+      return FILES[c] + (8 - r);
+    }
+
+    function deepClone(obj) {
+      return JSON.parse(JSON.stringify(obj));
+    }
+
+    /* =========================================================================
+       SECTION 2: BESPOKE INLINE SVG ASSETS (CHESS PIECES & AVATARS)
+       ========================================================================= */
+    function getPieceSVG(color, type) {
+      const isWhite = color === "w";
+      const fill = isWhite ? "#fffcf7" : "#3b2314";
+      const stroke = isWhite ? "#2b1d14" : "#180d07";
+      const accent = isWhite ? "#d6c5b0" : "#c79e72";
+      const sw = isWhite ? "2.2" : "2.2";
+
+      const shapes = {
+        P: `
+          <circle cx="24" cy="14" r="6" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>
+          <path d="M18 22h12l2 10H16l2-10Z" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round"/>
+          <rect x="13" y="33" width="22" height="5" rx="2.5" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>
+        `,
+        R: `
+          <path d="M13 10h4v4h4v-4h6v4h4v-4h4v8H13v-8Z" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round"/>
+          <path d="M16 18h16l1.5 14h-19L16 18Z" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round"/>
+          <rect x="12" y="33" width="24" height="5" rx="2.5" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>
+          <line x1="17" y1="22" x2="31" y2="22" stroke="${accent}" stroke-width="1.8"/>
+        `,
+        N: `
+          <path d="M15 33c1-7 4-11 8-14-3 0-6 1-8 3-2-3 0-9 5-12l2-3 3 3c6 1 10 6 10 13 0 4-1 7-2 10H15Z" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round"/>
+          <circle cx="23" cy="14.5" r="1.7" fill="${stroke}"/>
+          <rect x="12" y="33" width="24" height="5" rx="2.5" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>
+        `,
+        B: `
+          <circle cx="24" cy="9" r="2.6" fill="${accent}" stroke="${stroke}" stroke-width="1.6"/>
+          <path d="M24 12c-5 3-7 8-6 13h12c1-5-1-10-6-13Z" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round"/>
+          <path d="M21 17l6 6M27 17l-6 6" stroke="${accent}" stroke-width="1.8" stroke-linecap="round"/>
+          <path d="M17 25h14l1 8H16l1-8Z" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round"/>
+          <rect x="12" y="33" width="24" height="5" rx="2.5" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>
+        `,
+        Q: `
+          <circle cx="11" cy="14" r="2.3" fill="${accent}" stroke="${stroke}" stroke-width="1.5"/>
+          <circle cx="18" cy="10.5" r="2.3" fill="${accent}" stroke="${stroke}" stroke-width="1.5"/>
+          <circle cx="24" cy="9" r="2.5" fill="${accent}" stroke="${stroke}" stroke-width="1.5"/>
+          <circle cx="30" cy="10.5" r="2.3" fill="${accent}" stroke="${stroke}" stroke-width="1.5"/>
+          <circle cx="37" cy="14" r="2.3" fill="${accent}" stroke="${stroke}" stroke-width="1.5"/>
+          <path d="M12 16l5 16h14l5-16-6 6-6-10-6 10-6-6Z" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round"/>
+          <rect x="12" y="33" width="24" height="5" rx="2.5" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>
+        `,
+        K: `
+          <path d="M24 5.5v7.5M20 9h8" stroke="${stroke}" stroke-width="3.4" stroke-linecap="round"/>
+          <path d="M24 6.2v6M20.8 9h6.4" stroke="${isWhite ? '#fffcf7' : '#c79e72'}" stroke-width="1.5" stroke-linecap="round"/>
+          <path d="M15 21c0-5 4-8 9-8s9 3 9 8c0 4-2 8-3 12H18c-1-4-3-8-3-12Z" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round"/>
+          <path d="M18 23h12" stroke="${accent}" stroke-width="2" stroke-linecap="round"/>
+          <rect x="12" y="33" width="24" height="5" rx="2.5" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>
+        `
+      };
+
+      return `<svg viewBox="0 0 48 48" width="100%" height="100%" aria-hidden="true">${shapes[type] || ""}</svg>`;
+    }
+
+    function getAvatarSVG(kind) {
+      if (kind === "bot") {
+        return `<svg viewBox="0 0 48 48" width="34" height="34">
+          <rect x="9" y="13" width="30" height="24" rx="8" fill="#1e1b4b" stroke="#a855f7" stroke-width="2.4"/>
+          <line x1="24" y1="6" x2="24" y2="13" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round"/>
+          <circle cx="24" cy="5.5" r="2.6" fill="#38bdf8"/>
+          <rect x="14" y="20" width="20" height="8" rx="4" fill="#0f172a" stroke="#38bdf8" stroke-width="1.5"/>
+          <circle cx="19.5" cy="24" r="2.3" fill="#38bdf8"/>
+          <circle cx="28.5" cy="24" r="2.3" fill="#a855f7"/>
+          <path d="M18 32h12" stroke="#94a3b8" stroke-width="2" stroke-linecap="round"/>
+        </svg>`;
+      }
+      if (kind === "black") {
+        return `<svg viewBox="0 0 48 48" width="34" height="34">
+          <circle cx="24" cy="18" r="8" fill="#1e1b2e" stroke="#38bdf8" stroke-width="2.3"/>
+          <path d="M11 39c1.8-7 6.5-11 13-11s11.2 4 13 11" fill="#1e1b2e" stroke="#38bdf8" stroke-width="2.3" stroke-linecap="round"/>
+        </svg>`;
+      }
+      return `<svg viewBox="0 0 48 48" width="34" height="34">
+        <circle cx="24" cy="18" r="8" fill="#f8fafc" stroke="#8b5cf6" stroke-width="2.3"/>
+        <path d="M11 39c1.8-7 6.5-11 13-11s11.2 4 13 11" fill="#f8fafc" stroke="#8b5cf6" stroke-width="2.3" stroke-linecap="round"/>
+      </svg>`;
+    }
+
+    /* =========================================================================
+       SECTION 3: WEB AUDIO API SOUND ENGINE (ZERO EXTERNAL ASSETS)
+       ========================================================================= */
+    const AudioEngine = {
+      ctx: null,
+      enabled: DEFAULT_CONFIG.audio.enabled,
+      volume: DEFAULT_CONFIG.audio.volume,
+
+      ensureContext() {
+        if (!this.enabled) return null;
+        if (!this.ctx) {
+          const AC = global.AudioContext || global.webkitAudioContext;
+          if (!AC) return null;
+          try {
+            this.ctx = new AC();
+          } catch (_) {
+            return null;
+          }
+        }
+        if (this.ctx && this.ctx.state === "suspended") {
+          this.ctx.resume().catch(() => {});
+        }
+        return this.ctx;
+      },
+
+      destroy() {
+        if (this.ctx) {
+          try { this.ctx.close(); } catch (_) {}
+          this.ctx = null;
+        }
+      },
+
+      _gain(level) {
+        return Math.max(0.0001, level * this.volume);
+      },
+
+      playMove() {
+        const ctx = this.ensureContext();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(220, now);
+        osc.frequency.exponentialRampToValueAtTime(110, now + 0.085);
+        g.gain.setValueAtTime(this._gain(0.24), now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.095);
+      },
+
+      playCapture() {
+        const ctx = this.ensureContext();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(340, now);
+        osc.frequency.exponentialRampToValueAtTime(95, now + 0.14);
+        g.gain.setValueAtTime(this._gain(0.26), now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.16);
+      },
+
+      playBlocked() {
+        const ctx = this.ensureContext();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "square";
+        osc.frequency.setValueAtTime(140, now);
+        osc.frequency.setValueAtTime(105, now + 0.06);
+        g.gain.setValueAtTime(this._gain(0.16), now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.16);
+      },
+
+      playWarning() {
+        const ctx = this.ensureContext();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        [0, 0.16, 0.32].forEach((offset, idx) => {
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(640 + idx * 140, now + offset);
+          g.gain.setValueAtTime(this._gain(0.22), now + offset);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.11);
+          osc.connect(g);
+          g.connect(ctx.destination);
+          osc.start(now + offset);
+          osc.stop(now + offset + 0.12);
+        });
+      },
+
+      playExplosion() {
+        const ctx = this.ensureContext();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+
+        // 1. White noise blast filtered through lowpass
+        const bufferSize = Math.floor(ctx.sampleRate * 0.55);
+        const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufferSize, 1.5);
+        }
+        const noise = ctx.createBufferSource();
+        noise.buffer = buffer;
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = "lowpass";
+        filter.frequency.setValueAtTime(1200, now);
+        filter.frequency.exponentialRampToValueAtTime(90, now + 0.52);
+
+        const nGain = ctx.createGain();
+        nGain.gain.setValueAtTime(this._gain(0.55), now);
+        nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.54);
+
+        noise.connect(filter);
+        filter.connect(nGain);
+        nGain.connect(ctx.destination);
+        noise.start(now);
+
+        // 2. Sub-bass punch
+        const sub = ctx.createOscillator();
+        const sGain = ctx.createGain();
+        sub.type = "sine";
+        sub.frequency.setValueAtTime(135, now);
+        sub.frequency.exponentialRampToValueAtTime(32, now + 0.36);
+        sGain.gain.setValueAtTime(this._gain(0.5), now);
+        sGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
+        sub.connect(sGain);
+        sGain.connect(ctx.destination);
+        sub.start(now);
+        sub.stop(now + 0.4);
+      },
+
+      playVictory() {
+        const ctx = this.ensureContext();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const notes = [523.25, 659.25, 783.99, 1046.5];
+        notes.forEach((freq, i) => {
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(freq, now + i * 0.11);
+          g.gain.setValueAtTime(this._gain(0.24), now + i * 0.11);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.11 + 0.32);
+          osc.connect(g);
+          g.connect(ctx.destination);
+          osc.start(now + i * 0.11);
+          osc.stop(now + i * 0.11 + 0.34);
+        });
+      },
+
+      playDefeat() {
+        const ctx = this.ensureContext();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const notes = [392.0, 349.23, 311.13, 261.63];
+        notes.forEach((freq, i) => {
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = "sawtooth";
+          osc.frequency.setValueAtTime(freq, now + i * 0.14);
+          g.gain.setValueAtTime(this._gain(0.18), now + i * 0.14);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.14 + 0.32);
+          osc.connect(g);
+          g.connect(ctx.destination);
+          osc.start(now + i * 0.14);
+          osc.stop(now + i * 0.14 + 0.34);
+        });
+      }
+    };
+
+    /* =========================================================================
+       SECTION 4: CHAOSS MOVEMENT & SPECIAL BLOCKING ENGINE
+       ========================================================================= */
+    const RulesEngine = {
+      createInitialBoard() {
+        const backRank = ["R", "N", "B", "Q", "K", "B", "N", "R"];
+        const board = Array.from({ length: 8 }, () => Array(8).fill(null));
+        for (let c = 0; c < 8; c++) {
+          board[0][c] = { color: "b", type: backRank[c] };
+          board[1][c] = { color: "b", type: "P" };
+          board[6][c] = { color: "w", type: "P" };
+          board[7][c] = { color: "w", type: backRank[c] };
+        }
+        return board;
+      },
+
+      inBounds(r, c) {
+        return r >= 0 && r < 8 && c >= 0 && c < 8;
+      },
+
+      countPieces(board) {
+        let w = 0, b = 0;
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            const p = board[r][c];
+            if (p) {
+              if (p.color === "w") w++;
+              else b++;
+            }
+          }
+        }
+        return { w, b };
+      },
+
+      /**
+       * Computes intermediate squares along the straight-line path between
+       * (r1, c1) and (r2, c2), excluding both endpoints.
+       * - Orthogonal & 45° diagonal: exact step-by-step ray.
+       * - Non-standard angles: deterministic grid ray-marching from square
+       *   center to square center (ignoring exact vertex grazes).
+       */
+      getIntermediatePath(r1, c1, r2, c2) {
+        const dr = r2 - r1;
+        const dc = c2 - c1;
+        const path = [];
+
+        if (dr === 0 && dc === 0) return path;
+
+        // Exact orthogonal or 45-degree diagonal path
+        if (dr === 0 || dc === 0 || Math.abs(dr) === Math.abs(dc)) {
+          const sr = Math.sign(dr);
+          const sc = Math.sign(dc);
+          let r = r1 + sr;
+          let c = c1 + sc;
+          while (r !== r2 || c !== c2) {
+            path.push({ r, c });
+            r += sr;
+            c += sc;
+          }
+          return path;
+        }
+
+        // Arbitrary straight-line path: sample densely along center-to-center segment
+        const steps = Math.max(Math.abs(dr), Math.abs(dc)) * 16;
+        const seen = new Set();
+        for (let i = 1; i < steps; i++) {
+          const t = i / steps;
+          const x = c1 + 0.5 + dc * t;
+          const y = r1 + 0.5 + dr * t;
+          const c = Math.floor(x);
+          const r = Math.floor(y);
+          if ((r === r1 && c === c1) || (r === r2 && c === c2)) continue;
+          if (!this.inBounds(r, c)) continue;
+          // Ignore grazing within 0.08 of a square edge/corner
+          const fx = x - c;
+          const fy = y - r;
+          if (fx < 0.08 || fx > 0.92 || fy < 0.08 || fy > 0.92) continue;
+          const key = r * 8 + c;
+          if (!seen.has(key)) {
+            seen.add(key);
+            path.push({ r, c });
+          }
+        }
+        return path;
+      },
+
+      /**
+       * Validates a CHAOSS unrestricted player move.
+       * Returns { valid: boolean, reason?: string, blocker?: {r,c} }
+       */
+      validateChaossMove(board, fromR, fromC, toR, toC, activeColor) {
+        if (!this.inBounds(fromR, fromC) || !this.inBounds(toR, toC)) {
+          return { valid: false, reason: "out_of_bounds" };
+        }
+        if (fromR === toR && fromC === toC) {
+          return { valid: false, reason: "same_square" };
+        }
+        const piece = board[fromR][fromC];
+        if (!piece || piece.color !== activeColor) {
+          return { valid: false, reason: "not_your_piece" };
+        }
+        const target = board[toR][toC];
+        if (target && target.color === activeColor) {
+          return { valid: false, reason: "own_piece" };
+        }
+
+        // SPECIAL BLOCKING RULE: Cannot pass through any opponent's piece
+        const oppColor = activeColor === "w" ? "b" : "w";
+        const path = this.getIntermediatePath(fromR, fromC, toR, toC);
+        for (let i = 0; i < path.length; i++) {
+          const sq = path[i];
+          const occupant = board[sq.r][sq.c];
+          if (occupant && occupant.color === oppColor) {
+            return { valid: false, reason: "blocked_by_opponent", blocker: sq };
+          }
+        }
+
+        return { valid: true };
+      },
+
+      /**
+       * Checks whether a move would have been legal under traditional chess rules.
+       * Used by the Bot Personality system to react when a player does something chaotic!
+       */
+      isTraditionalMove(board, fromR, fromC, toR, toC) {
+        const piece = board[fromR][fromC];
+        if (!piece) return false;
+        const legal = BotAI.generateTraditionalMovesForPiece(board, fromR, fromC);
+        return legal.some(m => m.toR === toR && m.toC === toC);
+      }
+    };
+
+    /* =========================================================================
+       SECTION 5: TRADITIONAL CHESS BOT AI (EASY, NORMAL, HARD)
+       Strictly obeys conventional chess movement rules.
+       ========================================================================= */
+    const BotAI = {
+      // Positional bonus table (from Black's perspective: row 0 = home, row 7 = promotion)
+      CENTER_BONUS: [
+        [0,  2,  4,  5,  5,  4,  2, 0],
+        [2,  6,  8, 10, 10,  8,  6, 2],
+        [4,  8, 14, 18, 18, 14,  8, 4],
+        [5, 10, 18, 24, 24, 18, 10, 5],
+        [5, 10, 18, 24, 24, 18, 10, 5],
+        [4,  8, 14, 18, 18, 14,  8, 4],
+        [2,  6,  8, 10, 10,  8,  6, 2],
+        [0,  2,  4,  5,  5,  4,  2, 0]
+      ],
+
+      generateTraditionalMovesForPiece(board, r, c) {
+        const piece = board[r][c];
+        if (!piece) return [];
+        const color = piece.color;
+        const opp = color === "w" ? "b" : "w";
+        const moves = [];
+
+        const pushIfValid = (tr, tc) => {
+          if (!RulesEngine.inBounds(tr, tc)) return false;
+          const t = board[tr][tc];
+          if (!t) {
+            moves.push({ fromR: r, fromC: c, toR: tr, toC: tc, capture: null });
+            return true;
+          }
+          if (t.color === opp) {
+            moves.push({ fromR: r, fromC: c, toR: tr, toC: tc, capture: t });
+          }
+          return false; // Blocked by any piece
+        };
+
+        if (piece.type === "P") {
+          const dir = color === "w" ? -1 : 1;
+          const startRow = color === "w" ? 6 : 1;
+          const oneR = r + dir;
+          if (RulesEngine.inBounds(oneR, c) && !board[oneR][c]) {
+            moves.push({ fromR: r, fromC: c, toR: oneR, toC: c, capture: null });
+            const twoR = r + dir * 2;
+            if (r === startRow && RulesEngine.inBounds(twoR, c) && !board[twoR][c]) {
+              moves.push({ fromR: r, fromC: c, toR: twoR, toC: c, capture: null });
+            }
+          }
+          // Diagonal captures
+          for (const dc of [-1, 1]) {
+            const tc = c + dc;
+            if (RulesEngine.inBounds(oneR, tc) && board[oneR][tc] && board[oneR][tc].color === opp) {
+              moves.push({ fromR: r, fromC: c, toR: oneR, toC: tc, capture: board[oneR][tc] });
+            }
+          }
+        } else if (piece.type === "N") {
+          const jumps = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+          for (const [dr, dc] of jumps) {
+            const tr = r + dr, tc = c + dc;
+            if (!RulesEngine.inBounds(tr, tc)) continue;
+            const t = board[tr][tc];
+            if (!t || t.color === opp) {
+              moves.push({ fromR: r, fromC: c, toR: tr, toC: tc, capture: t || null });
+            }
+          }
+        } else if (piece.type === "K") {
+          for (let dr = -1; dr <= 1; dr++) {
+            for (let dc = -1; dc <= 1; dc++) {
+              if (dr === 0 && dc === 0) continue;
+              pushIfValid(r + dr, c + dc);
+            }
+          }
+        } else {
+          const dirs = [];
+          if (piece.type === "R" || piece.type === "Q") {
+            dirs.push([-1,0],[1,0],[0,-1],[0,1]);
+          }
+          if (piece.type === "B" || piece.type === "Q") {
+            dirs.push([-1,-1],[-1,1],[1,-1],[1,1]);
+          }
+          for (const [dr, dc] of dirs) {
+            let tr = r + dr, tc = c + dc;
+            while (RulesEngine.inBounds(tr, tc)) {
+              const keepGoing = pushIfValid(tr, tc);
+              if (!keepGoing) break;
+              tr += dr;
+              tc += dc;
+            }
+          }
+        }
+        return moves;
+      },
+
+      generateAllTraditionalMoves(board, color) {
+        const all = [];
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            if (board[r][c] && board[r][c].color === color) {
+              const pieceMoves = this.generateTraditionalMovesForPiece(board, r, c);
+              for (let i = 0; i < pieceMoves.length; i++) {
+                all.push(pieceMoves[i]);
+              }
+            }
+          }
+        }
+        return all;
+      },
+
+      simulateMove(board, move) {
+        const next = board.map(row => row.map(cell => (cell ? { color: cell.color, type: cell.type } : null)));
+        const p = next[move.fromR][move.fromC];
+        next[move.fromR][move.fromC] = null;
+        // Auto-promote traditional bot pawn on back rank
+        if (p.type === "P" && (move.toR === 0 || move.toR === 7)) {
+          next[move.toR][move.toC] = { color: p.color, type: "Q" };
+        } else {
+          next[move.toR][move.toC] = p;
+        }
+        return next;
+      },
+
+      evaluateBoard(board, perspectiveColor) {
+        let score = 0;
+        let myCount = 0;
+        let oppCount = 0;
+
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            const p = board[r][c];
+            if (!p) continue;
+            const val = PIECE_VALUES[p.type] + this.CENTER_BONUS[r][c];
+            const pawnAdvance = p.type === "P" ? (p.color === "b" ? r * 12 : (7 - r) * 12) : 0;
+            if (p.color === perspectiveColor) {
+              score += val + pawnAdvance;
+              myCount++;
+            } else {
+              score -= val + pawnAdvance;
+              oppCount++;
+            }
+          }
+        }
+
+        if (oppCount === 0) return 999999;
+        if (myCount === 0) return -999999;
+
+        // Elimination bonus: strongly reward reducing opponent pieces
+        score += (16 - oppCount) * 45 - (16 - myCount) * 40;
+        return score;
+      },
+
+      minimax(board, depth, alpha, beta, maximizingColor, currentColor) {
+        const counts = RulesEngine.countPieces(board);
+        if (counts.w === 0 || counts.b === 0 || depth === 0) {
+          return this.evaluateBoard(board, maximizingColor);
+        }
+
+        const moves = this.generateAllTraditionalMoves(board, currentColor);
+        if (moves.length === 0) {
+          return this.evaluateBoard(board, maximizingColor);
+        }
+
+        // Move ordering: captures first for much faster alpha-beta cutoffs
+        moves.sort((a, b) => {
+          const av = a.capture ? PIECE_VALUES[a.capture.type] : 0;
+          const bv = b.capture ? PIECE_VALUES[b.capture.type] : 0;
+          return bv - av;
+        });
+
+        const nextColor = currentColor === "w" ? "b" : "w";
+
+        if (currentColor === maximizingColor) {
+          let best = -Infinity;
+          for (let i = 0; i < moves.length; i++) {
+            const sim = this.simulateMove(board, moves[i]);
+            const val = this.minimax(sim, depth - 1, alpha, beta, maximizingColor, nextColor);
+            if (val > best) best = val;
+            if (best > alpha) alpha = best;
+            if (beta <= alpha) break;
+          }
+          return best;
+        } else {
+          let best = Infinity;
+          for (let i = 0; i < moves.length; i++) {
+            const sim = this.simulateMove(board, moves[i]);
+            const val = this.minimax(sim, depth - 1, alpha, beta, maximizingColor, nextColor);
+            if (val < best) best = val;
+            if (best < beta) beta = best;
+            if (beta <= alpha) break;
+          }
+          return best;
+        }
+      },
+
+      chooseMove(board, botColor, difficulty) {
+        const moves = this.generateAllTraditionalMoves(board, botColor);
+        if (moves.length === 0) return null;
+
+        // EASY: Casual valid moves; takes captures ~45% of the time, otherwise random valid move
+        if (difficulty === "easy") {
+          const captures = moves.filter(m => m.capture);
+          if (captures.length > 0 && Math.random() < 0.45) {
+            return captures[Math.floor(Math.random() * captures.length)];
+          }
+          return moves[Math.floor(Math.random() * moves.length)];
+        }
+
+        // NORMAL: 1-ply tactical evaluation (prefers strong captures + good positioning)
+        if (difficulty === "normal") {
+          const scored = moves.map(m => {
+            const sim = this.simulateMove(board, m);
+            let s = this.evaluateBoard(sim, botColor);
+            if (m.capture) {
+              const attacker = board[m.fromR][m.fromC];
+              s += PIECE_VALUES[m.capture.type] * 0.45 - PIECE_VALUES[attacker.type] * 0.08;
+            }
+            // Small jitter so normal games feel lively
+            s += (Math.random() - 0.5) * 18;
+            return { move: m, score: s };
+          });
+          scored.sort((a, b) => b.score - a.score);
+          const pickPool = Math.min(2, scored.length);
+          return scored[Math.floor(Math.random() * pickPool)].move;
+        }
+
+        // HARD: Depth-2/3 Minimax with Alpha-Beta pruning (smooth main-thread budget)
+        const depth = moves.length <= 12 ? 3 : 2;
+        const oppColor = botColor === "w" ? "b" : "w";
+
+        // Order captures first
+        moves.sort((a, b) => {
+          const av = a.capture ? PIECE_VALUES[a.capture.type] : 0;
+          const bv = b.capture ? PIECE_VALUES[b.capture.type] : 0;
+          return bv - av;
+        });
+
+        let bestMove = moves[0];
+        let bestScore = -Infinity;
+        let alpha = -Infinity;
+        const beta = Infinity;
+
+        for (let i = 0; i < moves.length; i++) {
+          const sim = this.simulateMove(board, moves[i]);
+          const val = this.minimax(sim, depth - 1, alpha, beta, botColor, oppColor);
+          if (val > bestScore) {
+            bestScore = val;
+            bestMove = moves[i];
+          }
+          if (bestScore > alpha) alpha = bestScore;
+        }
+        return bestMove;
+      }
+    };
+
+    /* =========================================================================
+       SECTION 6: CANVAS PARTICLE FX ENGINE (EXPLOSIONS & SPARKS)
+       ========================================================================= */
+    const ParticleFX = {
+      canvas: null,
+      ctx: null,
+      particles: [],
+      rings: [],
+      rafId: null,
+      lastTime: 0,
+
+      init(canvasEl) {
+        this.canvas = canvasEl;
+        this.ctx = canvasEl ? canvasEl.getContext("2d") : null;
+        this.resize();
+      },
+
+      resize() {
+        if (!this.canvas || !this.canvas.parentElement) return;
+        const rect = this.canvas.parentElement.getBoundingClientRect();
+        const dpr = Math.min(global.devicePixelRatio || 1, 2);
+        this.canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+        this.canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+        if (this.ctx) {
+          this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+      },
+
+      spawnExplosion(row, col) {
+        if (!this.canvas || !this.ctx) return;
+        this.resize();
+        const rect = this.canvas.parentElement.getBoundingClientRect();
+        const pad = 6;
+        const boardW = rect.width - pad * 2;
+        const boardH = rect.height - pad * 2;
+        const sqW = boardW / 8;
+        const sqH = boardH / 8;
+        const cx = pad + (col + 0.5) * sqW;
+        const cy = pad + (row + 0.5) * sqH;
+
+        this.rings.push({ x: cx, y: cy, radius: 6, maxRadius: sqW * 2.1, alpha: 0.95, color: "#f97316" });
+        this.rings.push({ x: cx, y: cy, radius: 2, maxRadius: sqW * 1.45, alpha: 0.9, color: "#fde047" });
+
+        const palette = ["#fef08a", "#fb923c", "#ef4444", "#c084fc", "#ffffff"];
+        for (let i = 0; i < 30; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const speed = (1.8 + Math.random() * 5.8) * 0.52;
+          this.particles.push({
+            x: cx,
+            y: cy,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            size: 2.5 + Math.random() * 4.4,
+            alpha: 1,
+            decay: (0.022 + Math.random() * 0.020) * 0.52,
+            color: palette[Math.floor(Math.random() * palette.length)],
+            gravity: 0.042
+          });
+        }
+
+        if (!this.rafId) {
+          this.lastTime = performance.now();
+          this.rafId = global.requestAnimationFrame(ts => this._loop(ts));
+        }
+      },
+
+      _loop(now) {
+        if (!this.ctx || !this.canvas) return;
+        const dt = Math.min(2.2, Math.max(0.25, (now - this.lastTime) / 16.6667));
+        this.lastTime = now;
+
+        const rect = this.canvas.parentElement.getBoundingClientRect();
+        this.ctx.clearRect(0, 0, rect.width, rect.height);
+
+        for (let i = this.rings.length - 1; i >= 0; i--) {
+          const r = this.rings[i];
+          r.radius += (r.maxRadius - r.radius) * Math.min(1, 0.085 * dt);
+          r.alpha -= 0.022 * dt;
+          if (r.alpha <= 0) {
+            this.rings.splice(i, 1);
+            continue;
+          }
+          this.ctx.globalAlpha = Math.max(0, r.alpha);
+          this.ctx.strokeStyle = r.color;
+          this.ctx.lineWidth = 4;
+          this.ctx.beginPath();
+          this.ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
+          this.ctx.stroke();
+        }
+
+        const drag = Math.pow(0.96, dt);
+        for (let i = this.particles.length - 1; i >= 0; i--) {
+          const p = this.particles[i];
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.vy += p.gravity * dt;
+          p.vx *= drag;
+          p.vy *= drag;
+          p.alpha -= p.decay * dt;
+          if (p.alpha <= 0) {
+            this.particles.splice(i, 1);
+            continue;
+          }
+          this.ctx.globalAlpha = Math.max(0, p.alpha);
+          this.ctx.fillStyle = p.color;
+          this.ctx.beginPath();
+          this.ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          this.ctx.fill();
+        }
+        this.ctx.globalAlpha = 1;
+
+        if (this.particles.length > 0 || this.rings.length > 0) {
+          this.rafId = global.requestAnimationFrame(ts => this._loop(ts));
+        } else {
+          this.rafId = null;
+          this.ctx.clearRect(0, 0, rect.width, rect.height);
+        }
+      },
+
+      clear() {
+        if (this.rafId) {
+          global.cancelAnimationFrame(this.rafId);
+          this.rafId = null;
+        }
+        this.particles = [];
+        this.rings = [];
+        if (this.ctx && this.canvas && this.canvas.parentElement) {
+          const rect = this.canvas.parentElement.getBoundingClientRect();
+          this.ctx.clearRect(0, 0, rect.width, rect.height);
+        }
+      }
+    };
+
+    /* =========================================================================
+       SECTION 7: BOT PERSONALITY & CHAT BUBBLE SYSTEM
+       ========================================================================= */
+    const BotPersonality = {
+      MESSAGES: {
+        gameStart: [
+          "Ready to play some totally normal chess.",
+          "Wait... why do you look so confident?",
+          "I studied 400 years of chess theory for this."
+        ],
+        chaoticMove: [
+          "WHAT THE HELL WAS THAT MOVE?",
+          "Holy shit, you actually did that?",
+          "Who programmed this game?",
+          "My king is having a mental breakdown.",
+          "BRO, THAT'S NOT HOW CHESS WORKS!",
+          "I'm starting to question my existence.",
+          "Admin is absolutely crazy.",
+          "WHAT IS HAPPENING?",
+          "That move physically hurt me.",
+          "I refuse to believe that was intentional.",
+          "Did your piece just teleport diagonally?!",
+          "FIDE is going to arrest you for that."
+        ],
+        botLostPiece: [
+          "Hey! I was using that piece!",
+          "That move physically hurt me.",
+          "My king is having a mental breakdown.",
+          "Bro, you didn't even follow the rules to take that!",
+          "Okay, now it's personal."
+        ],
+        botExplosion: [
+          "MY OWN PIECE JUST EXPLODED?!",
+          "WHO PUT C4 UNDER MY CHESSBOARD?!",
+          "Admin is absolutely crazy.",
+          "I'm starting to question my existence.",
+          "WHAT IS HAPPENING? MY ARMY IS SELF-DESTRUCTING!"
+        ],
+        playerExplosion: [
+          "HAHAHA! Karma finally caught up to you!",
+          "Skill issue. Your piece literally exploded.",
+          "Even the board is on my side now.",
+          "BOOM! Now you know how I feel!"
+        ],
+        botCapture: [
+          "Traditional chess strikes back!",
+          "See? You don't need chaos to take pieces.",
+          "Calculated. Pure grandmaster energy."
+        ],
+        normalMove: [
+          "Wait... was that actually a legal move?",
+          "Suspiciously normal move. What are you planning?",
+          "Oh, suddenly we're playing normal chess?",
+          "I don't trust a normal move from you."
+        ],
+        noLegalMoves: [
+          "I literally have no legal chess moves left... skipping turn!"
+        ]
+      },
+
+      recent: [],
+      hideTimer: null,
+
+      pick(category) {
+        const pool = this.MESSAGES[category] || this.MESSAGES.chaoticMove;
+        const fresh = pool.filter(m => !this.recent.includes(m));
+        const list = fresh.length > 0 ? fresh : pool;
+        const msg = list[Math.floor(Math.random() * list.length)];
+        this.recent.push(msg);
+        if (this.recent.length > 6) this.recent.shift();
+        return msg;
+      },
+
+      clearTimer() {
+        if (this.hideTimer) {
+          clearTimeout(this.hideTimer);
+          this.hideTimer = null;
+        }
+      }
+    };
+
+    /* =========================================================================
+       SECTION 8: AUTHORITATIVE GAME STATE MACHINE
+       ========================================================================= */
+    const Game = {
+      initialized: false,
+      config: deepClone(DEFAULT_CONFIG),
+      dom: {},
+      boardCells: [],
+      pieceSlots: [],
+      timers: new Set(),
+      boundHandlers: [],
+
+      state: {
+        screen: "menu",         // "menu" | "game"
+        mode: "bot",            // "bot" | "friend"
+        difficulty: "normal",   // "easy" | "normal" | "hard"
+        status: "idle",         // "idle" | "playing" | "gameover"
+        board: [],
+        turn: "w",              // "w" | "b"
+        selected: null,         // { r, c } | null
+        lastMove: null,         // { fromR, fromC, toR, toC } | null
+        capturedByWhite: [],
+        capturedByBlack: [],
+        moveHistory: [],
+        moveCount: 0,
+        capturesCount: 0,
+        explosionsCount: 0,
+        turnsSinceLastExplosion: 99,
+        winner: null,           // "w" | "b" | null
+        isAnimating: false,
+        botThinking: false,
+        matchId: 0              // Incremented on restart/exit to invalidate stale async callbacks
+      },
+
+      // Safe tracked timeout so restart/destroy cancels every pending async action
+      schedule(fn, delayMs) {
+        const id = setTimeout(() => {
+          this.timers.delete(id);
+          fn();
+        }, delayMs);
+        this.timers.add(id);
+        return id;
+      },
+
+      clearAllTimers() {
+        this.timers.forEach(id => clearTimeout(id));
+        this.timers.clear();
+        BotPersonality.clearTimer();
+      },
+
+      postToParent(type, payload) {
+        try {
+          if (global.parent && global.parent !== global) {
+            global.parent.postMessage({ source: "chaoss", type, payload }, "*");
+          }
+        } catch (_) {}
+      },
+
+      applyChaosLevel(level) {
+        const lvl = Math.min(5, Math.max(1, Math.round(Number(level) || 2)));
+        const preset = CHAOS_LEVELS[lvl] || CHAOS_LEVELS[2];
+        this.config.chaosLevel = lvl;
+        this.config.explosions.enabled = true;
+        this.config.explosions.chancePerTurn = preset.chance;
+        this.config.explosions.cooldownTurns = preset.cooldown;
+      },
+
+      loadSavedSettings() {
+        try {
+          const raw = global.localStorage.getItem("chaoss_v1_settings");
+          if (!raw) return;
+          const saved = JSON.parse(raw);
+          if (typeof saved.audioEnabled === "boolean") this.config.audio.enabled = saved.audioEnabled;
+          if (typeof saved.volume === "number") this.config.audio.volume = Math.min(1, Math.max(0, saved.volume));
+          if (typeof saved.chaosLevel === "number") this.applyChaosLevel(saved.chaosLevel);
+          if (typeof saved.screenShake === "boolean") this.config.visuals.screenShake = saved.screenShake;
+        } catch (_) {}
+      },
+
+      saveSettings() {
+        try {
+          global.localStorage.setItem("chaoss_v1_settings", JSON.stringify({
+            audioEnabled: this.config.audio.enabled,
+            volume: this.config.audio.volume,
+            chaosLevel: this.config.chaosLevel,
+            screenShake: this.config.visuals.screenShake
+          }));
+        } catch (_) {}
+      },
+
+      init() {
+        if (this.initialized) return;
+        const root = document.getElementById("chaoss-root");
+        if (!root) return;
+
+        this.loadSavedSettings();
+        AudioEngine.enabled = this.config.audio.enabled;
+        AudioEngine.volume = this.config.audio.volume;
+
+        const q = id => document.getElementById(id);
+        this.dom = {
+          root,
+          menuScreen: q("chaoss-menu-screen"),
+          gameScreen: q("chaoss-game-screen"),
+          menuChaosSlider: q("chaoss-menu-chaos-slider"),
+          menuChaosBadge: q("chaoss-menu-chaos-badge"),
+          btnBot: q("chaoss-btn-bot"),
+          diffPicker: q("chaoss-diff-picker"),
+          btnFriend: q("chaoss-btn-friend"),
+          btnInfo: q("chaoss-btn-info"),
+          btnSettings: q("chaoss-btn-settings"),
+          modePill: q("chaoss-mode-pill"),
+          volSlider: q("chaoss-vol-slider"),
+          btnMute: q("chaoss-btn-mute"),
+          btnGameSettings: q("chaoss-btn-game-settings"),
+          btnGameInfo: q("chaoss-btn-game-info"),
+          btnRestart: q("chaoss-btn-restart"),
+          btnExit: q("chaoss-btn-exit"),
+          topBar: q("chaoss-top-bar"),
+          bottomBar: q("chaoss-bottom-bar"),
+          topAvatar: q("chaoss-top-avatar"),
+          bottomAvatar: q("chaoss-bottom-avatar"),
+          topName: q("chaoss-top-name"),
+          bottomName: q("chaoss-bottom-name"),
+          topCaptured: q("chaoss-top-captured"),
+          bottomCaptured: q("chaoss-bottom-captured"),
+          topCount: q("chaoss-top-count"),
+          bottomCount: q("chaoss-bottom-count"),
+          chatWrap: q("chaoss-chat-wrap"),
+          chatBubble: q("chaoss-chat-bubble"),
+          boardStage: q("chaoss-board-stage"),
+          boardGrid: q("chaoss-board-grid"),
+          fxCanvas: q("chaoss-fx-canvas"),
+          eventToast: q("chaoss-event-toast"),
+          turnCounter: q("chaoss-turn-counter"),
+          statusDot: q("chaoss-status-dot"),
+          statusText: q("chaoss-status-text"),
+          statMoves: q("chaoss-stat-moves"),
+          statCaptures: q("chaoss-stat-captures"),
+          statExplosions: q("chaoss-stat-explosions"),
+          historyList: q("chaoss-history-list"),
+          modalInfo: q("chaoss-modal-info"),
+          modalSettings: q("chaoss-modal-settings"),
+          modalVictory: q("chaoss-modal-victory"),
+          victoryBadge: q("chaoss-victory-badge"),
+          victoryTitle: q("chaoss-victory-title"),
+          victorySub: q("chaoss-victory-sub"),
+          vicTurns: q("chaoss-vic-turns"),
+          vicCaptures: q("chaoss-vic-captures"),
+          vicExplosions: q("chaoss-vic-explosions"),
+          btnPlayAgain: q("chaoss-btn-play-again"),
+          btnVicMenu: q("chaoss-btn-vic-menu"),
+          setSound: q("chaoss-set-sound"),
+          setVol: q("chaoss-set-vol"),
+          setVolVal: q("chaoss-set-vol-val"),
+          setChaos: q("chaoss-set-chaos"),
+          setChaosVal: q("chaoss-set-chaos-val"),
+          setShake: q("chaoss-set-shake")
+        };
+
+        this._buildBoardDOM();
+        ParticleFX.init(this.dom.fxCanvas);
+        this._bindEvents();
+        this._syncSettingsUI();
+
+        this.initialized = true;
+        this.postToParent("ready", { metadata: METADATA });
+      },
+
+      _on(el, evt, handler, opts) {
+        if (!el) return;
+        el.addEventListener(evt, handler, opts);
+        this.boundHandlers.push({ el, evt, handler, opts });
+      },
+
+      _buildBoardDOM() {
+        const grid = this.dom.boardGrid;
+        grid.innerHTML = "";
+        this.boardCells = new Array(64);
+        this.pieceSlots = new Array(64);
+        const frag = document.createDocumentFragment();
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            const idx = r * 8 + c;
+            const sq = document.createElement("div");
+            sq.className = "chaoss-square " + ((r + c) % 2 === 0 ? "light" : "dark");
+            sq.dataset.r = String(r);
+            sq.dataset.c = String(c);
+            sq.setAttribute("role", "gridcell");
+            sq.setAttribute("aria-label", toAlgebraic(r, c));
+
+            if (c === 0) {
+              const rank = document.createElement("span");
+              rank.className = "chaoss-coord-rank";
+              rank.textContent = String(8 - r);
+              sq.appendChild(rank);
+            }
+            if (r === 7) {
+              const file = document.createElement("span");
+              file.className = "chaoss-coord-file";
+              file.textContent = FILES[c];
+              sq.appendChild(file);
+            }
+
+            const pieceSlot = document.createElement("div");
+            pieceSlot.className = "chaoss-piece";
+            sq.appendChild(pieceSlot);
+
+            this.boardCells[idx] = sq;
+            this.pieceSlots[idx] = pieceSlot;
+            frag.appendChild(sq);
+          }
+        }
+        grid.appendChild(frag);
+      },
+
+      _bindEvents() {
+        // Difficulty of CHAOSS horizontal slider (Menu + Settings synced, zero blast hints)
+        const handleChaosLevel = val => {
+          this.applyChaosLevel(val);
+          this._syncSettingsUI();
+          this.saveSettings();
+        };
+        this._on(this.dom.menuChaosSlider, "input", e => handleChaosLevel(e.target.value));
+        this._on(this.dom.setChaos, "input", e => handleChaosLevel(e.target.value));
+
+        // Menu controls
+        this._on(this.dom.btnBot, "click", () => {
+          AudioEngine.ensureContext();
+          this.dom.diffPicker.classList.toggle("open");
+        });
+
+        this.dom.diffPicker.querySelectorAll(".chaoss-diff-btn").forEach(btn => {
+          this._on(btn, "click", () => {
+            AudioEngine.ensureContext();
+            this.start("bot", { difficulty: btn.dataset.difficulty || "normal" });
+          });
+        });
+
+        this._on(this.dom.btnFriend, "click", () => {
+          AudioEngine.ensureContext();
+          this.start("friend");
+        });
+
+        this._on(this.dom.btnInfo, "click", () => this.openModal("chaoss-modal-info"));
+        this._on(this.dom.btnSettings, "click", () => this.openModal("chaoss-modal-settings"));
+        this._on(this.dom.btnGameInfo, "click", () => this.openModal("chaoss-modal-info"));
+        this._on(this.dom.btnGameSettings, "click", () => this.openModal("chaoss-modal-settings"));
+
+        // Topbar controls
+        this._on(this.dom.btnRestart, "click", () => this.restart());
+        this._on(this.dom.btnExit, "click", () => this.returnToMenu());
+        this._on(this.dom.btnPlayAgain, "click", () => {
+          this.closeAllModals();
+          this.restart();
+        });
+        this._on(this.dom.btnVicMenu, "click", () => {
+          this.closeAllModals();
+          this.returnToMenu();
+        });
+
+        // Sound controls
+        this._on(this.dom.btnMute, "click", () => {
+          this.config.audio.enabled = !this.config.audio.enabled;
+          AudioEngine.enabled = this.config.audio.enabled;
+          this._syncSettingsUI();
+          this.saveSettings();
+        });
+
+        const handleVol = val => {
+          this.config.audio.volume = Number(val) / 100;
+          AudioEngine.volume = this.config.audio.volume;
+          this._syncSettingsUI();
+          this.saveSettings();
+        };
+        this._on(this.dom.volSlider, "input", e => handleVol(e.target.value));
+        this._on(this.dom.setVol, "input", e => handleVol(e.target.value));
+
+        // Settings toggles
+        this._on(this.dom.setSound, "click", () => {
+          this.config.audio.enabled = !this.config.audio.enabled;
+          AudioEngine.enabled = this.config.audio.enabled;
+          this._syncSettingsUI();
+          this.saveSettings();
+        });
+
+        // Explosion parameters are exclusively controlled by Difficulty of CHAOSS slider
+
+        this._on(this.dom.setShake, "click", () => {
+          this.config.visuals.screenShake = !this.config.visuals.screenShake;
+          this._syncSettingsUI();
+          this.saveSettings();
+        });
+
+        // Modal closes
+        this.dom.root.querySelectorAll(".chaoss-modal-close").forEach(btn => {
+          this._on(btn, "click", () => this.closeModal(btn.dataset.close));
+        });
+
+        [this.dom.modalInfo, this.dom.modalSettings].forEach(backdrop => {
+          this._on(backdrop, "click", e => {
+            if (e.target === backdrop) backdrop.classList.remove("open");
+          });
+        });
+
+        // Board click / tap delegation (unified pointerdown for instant mobile + desktop response)
+        this._on(this.dom.boardGrid, "pointerdown", e => {
+          const sq = e.target.closest(".chaoss-square");
+          if (!sq) return;
+          e.preventDefault();
+          AudioEngine.ensureContext();
+          const r = Number(sq.dataset.r);
+          const c = Number(sq.dataset.c);
+          this.handleSquareTap(r, c);
+        });
+
+        this._on(global, "resize", () => ParticleFX.resize());
+      },
+
+      _syncSettingsUI() {
+        const audioOn = this.config.audio.enabled;
+        const volPct = Math.round(this.config.audio.volume * 100);
+        const lvl = this.config.chaosLevel || 2;
+        const lvlLabel = (CHAOS_LEVELS[lvl] || CHAOS_LEVELS[2]).label;
+
+        this.dom.btnMute.textContent = audioOn && volPct > 0 ? "🔊" : "🔇";
+        this.dom.volSlider.value = String(volPct);
+        this.dom.setVol.value = String(volPct);
+        this.dom.setVolVal.textContent = volPct + "%";
+
+        this.dom.setSound.classList.toggle("on", audioOn);
+        this.dom.setSound.setAttribute("aria-checked", String(audioOn));
+
+        if (this.dom.menuChaosSlider && this.dom.menuChaosBadge) {
+          this.dom.menuChaosSlider.value = String(lvl);
+          this.dom.menuChaosBadge.textContent = lvlLabel;
+        }
+        if (this.dom.setChaos && this.dom.setChaosVal) {
+          this.dom.setChaos.value = String(lvl);
+          this.dom.setChaosVal.textContent = lvlLabel;
+        }
+
+        this.dom.setShake.classList.toggle("on", this.config.visuals.screenShake);
+        this.dom.setShake.setAttribute("aria-checked", String(this.config.visuals.screenShake));
+      },
+
+      openModal(id) {
+        const el = document.getElementById(id);
+        if (el) el.classList.add("open");
+      },
+
+      closeModal(id) {
+        const el = document.getElementById(id);
+        if (el) el.classList.remove("open");
+      },
+
+      closeAllModals() {
+        this.dom.modalInfo.classList.remove("open");
+        this.dom.modalSettings.classList.remove("open");
+        this.dom.modalVictory.classList.remove("open");
+      },
+
+      /* =======================================================================
+         MATCH LIFECYCLE: START, RESTART, RETURN TO MENU
+         ======================================================================= */
+      start(mode = "bot", options = {}) {
+        if (!this.initialized) this.init();
+        this.clearAllTimers();
+        ParticleFX.clear();
+        this.closeAllModals();
+
+        const validMode = mode === "friend" ? "friend" : "bot";
+        const diff = ["easy", "normal", "hard"].includes(options.difficulty)
+          ? options.difficulty
+          : this.state.difficulty;
+
+        this.state.matchId += 1;
+        this.state.screen = "game";
+        this.state.mode = validMode;
+        this.state.difficulty = diff;
+        this.state.status = "playing";
+        this.state.board = RulesEngine.createInitialBoard();
+        this.state.turn = "w";
+        this.state.selected = null;
+        this.state.lastMove = null;
+        this.state.capturedByWhite = [];
+        this.state.capturedByBlack = [];
+        this.state.moveHistory = [];
+        this.state.moveCount = 0;
+        this.state.capturesCount = 0;
+        this.state.explosionsCount = 0;
+        this.state.turnsSinceLastExplosion = 99;
+        this.state.winner = null;
+        this.state.isAnimating = false;
+        this.state.botThinking = false;
+
+        // Switch screens
+        this.dom.menuScreen.classList.remove("active");
+        this.dom.gameScreen.classList.add("active");
+        this.dom.diffPicker.classList.remove("open");
+        this.hideBotBubble();
+        this.hideToast();
+
+        // Setup identities
+        if (validMode === "bot") {
+          const diffTitle = diff.charAt(0).toUpperCase() + diff.slice(1);
+          this.dom.modePill.textContent = "VS BOT • " + diffTitle;
+          this.dom.topAvatar.innerHTML = getAvatarSVG("bot");
+          this.dom.topName.textContent = "CHAOSS-9000 (" + diffTitle + ")";
+          this.dom.bottomAvatar.innerHTML = getAvatarSVG("white");
+          this.dom.bottomName.textContent = "You (White)";
+          this.dom.chatWrap.style.display = "flex";
+          this.showBotBubble(BotPersonality.pick("gameStart"), false);
+        } else {
+          this.dom.modePill.textContent = "LOCAL FRIEND";
+          this.dom.topAvatar.innerHTML = getAvatarSVG("black");
+          this.dom.topName.textContent = "Player 2 (Black)";
+          this.dom.bottomAvatar.innerHTML = getAvatarSVG("white");
+          this.dom.bottomName.textContent = "Player 1 (White)";
+          this.dom.chatWrap.style.display = "none";
+        }
+
+        this.renderAll();
+        ParticleFX.resize();
+        this.postToParent("stateChange", this.getState());
+      },
+
+      restart() {
+        if (this.state.screen !== "game") return;
+        this.start(this.state.mode, { difficulty: this.state.difficulty });
+      },
+
+      returnToMenu() {
+        this.clearAllTimers();
+        ParticleFX.clear();
+        this.closeAllModals();
+        this.state.matchId += 1;
+        this.state.status = "idle";
+        this.state.screen = "menu";
+        this.state.isAnimating = false;
+        this.state.botThinking = false;
+        this.dom.gameScreen.classList.remove("active");
+        this.dom.menuScreen.classList.add("active");
+      },
+
+      /* =======================================================================
+         INPUT HANDLING (PLAYER TURNS)
+         ======================================================================= */
+      handleSquareTap(r, c) {
+        if (this.state.status !== "playing") return;
+        if (this.state.isAnimating || this.state.botThinking) return;
+        if (this.state.mode === "bot" && this.state.turn === "b") return;
+
+        const clickedPiece = this.state.board[r][c];
+        const activeColor = this.state.turn;
+
+        // No piece selected yet -> select own piece
+        if (!this.state.selected) {
+          if (clickedPiece && clickedPiece.color === activeColor) {
+            this.state.selected = { r, c };
+            this.renderBoard();
+          }
+          return;
+        }
+
+        const { r: fromR, c: fromC } = this.state.selected;
+
+        // Tapping same square -> deselect
+        if (fromR === r && fromC === c) {
+          this.state.selected = null;
+          this.renderBoard();
+          return;
+        }
+
+        // Tapping another own piece -> switch selection cleanly (never captures own piece)
+        if (clickedPiece && clickedPiece.color === activeColor) {
+          this.state.selected = { r, c };
+          this.renderBoard();
+          return;
+        }
+
+        // Attempt CHAOSS move
+        const check = RulesEngine.validateChaossMove(this.state.board, fromR, fromC, r, c, activeColor);
+        if (!check.valid) {
+          if (check.reason === "blocked_by_opponent" && check.blocker) {
+            AudioEngine.playBlocked();
+            this._flashBlockedSquare(check.blocker.r, check.blocker.c);
+            this.showToast("Path blocked by opponent piece at " + toAlgebraic(check.blocker.r, check.blocker.c) + "!", true, 1700);
+          }
+          return;
+        }
+
+        // Check if this player move violated traditional chess rules (for bot reactions)
+        const wasTraditional = RulesEngine.isTraditionalMove(this.state.board, fromR, fromC, r, c);
+        this.executeMove(fromR, fromC, r, c, { byBot: false, wasChaotic: !wasTraditional });
+      },
+
+      _flashBlockedSquare(r, c) {
+        const sq = this.dom.boardGrid.children[r * 8 + c];
+        if (!sq) return;
+        sq.classList.remove("blocked-flash");
+        void sq.offsetWidth;
+        sq.classList.add("blocked-flash");
+        this.schedule(() => sq.classList.remove("blocked-flash"), 480);
+      },
+
+      /* =======================================================================
+         CORE MOVE EXECUTION, EXPLOSION CHECK, & TURN PROGRESSION
+         ======================================================================= */
+      executeMove(fromR, fromC, toR, toC, meta = {}) {
+        const piece = this.state.board[fromR][fromC];
+        if (!piece) return;
+
+        const target = this.state.board[toR][toC];
+        const moverColor = piece.color;
+
+        // Mutate authoritative board state
+        this.state.board[fromR][fromC] = null;
+
+        // Traditional bot pawn promotion on back rank
+        if (meta.byBot && piece.type === "P" && (toR === 0 || toR === 7)) {
+          this.state.board[toR][toC] = { color: piece.color, type: "Q" };
+        } else {
+          this.state.board[toR][toC] = piece;
+        }
+
+        this.state.selected = null;
+        this.state.lastMove = { fromR, fromC, toR, toC };
+        this.state.moveCount += 1;
+        this.state.turnsSinceLastExplosion += 1;
+
+        if (target) {
+          this.state.capturesCount += 1;
+          if (moverColor === "w") this.state.capturedByWhite.push(target);
+          else this.state.capturedByBlack.push(target);
+          AudioEngine.playCapture();
+        } else {
+          AudioEngine.playMove();
+        }
+
+        // Log move
+        const colorLabel = moverColor === "w" ? "White" : (this.state.mode === "bot" ? "Bot" : "Black");
+        const notation = `${colorLabel} ${PIECE_NAMES[piece.type]} ${toAlgebraic(fromR, fromC)} → ${toAlgebraic(toR, toC)}${target ? " × " + PIECE_NAMES[target.type] : ""}`;
+        this.state.moveHistory.unshift({
+          turn: this.state.moveCount,
+          text: notation,
+          type: target ? "capture" : "move"
+        });
+
+        // Bot personality reaction on player moves or bot captures
+        if (this.state.mode === "bot") {
+          if (!meta.byBot) {
+            if (target && Math.random() < 0.85) {
+              this.showBotBubble(BotPersonality.pick("botLostPiece"), true);
+            } else if (meta.wasChaotic && Math.random() < 0.85) {
+              this.showBotBubble(BotPersonality.pick("chaoticMove"), false);
+            } else if (!meta.wasChaotic && Math.random() < 0.35) {
+              this.showBotBubble(BotPersonality.pick("normalMove"), false);
+            }
+          } else if (target && Math.random() < 0.8) {
+            this.showBotBubble(BotPersonality.pick("botCapture"), false);
+          }
+        }
+
+        this.renderAll();
+        this._animatePieceGlide(fromR, fromC, toR, toC);
+
+        // Immediate Win Detection
+        if (this._checkWinCondition()) return;
+
+        // Switch active turn
+        this.state.turn = moverColor === "w" ? "b" : "w";
+        this.renderStatusAndBars();
+
+        // Check Random Explosion Event ONLY after a chaotic-movement player's turn
+        // (Bot pieces follow traditional chess and NEVER explode!)
+        const moverIsChaotic = !meta.byBot;
+        const shouldExplode = moverIsChaotic && this._shouldTriggerExplosion();
+        if (shouldExplode) {
+          this._triggerExplosionEvent(null, moverColor);
+        } else {
+          this._advanceAfterTurn();
+        }
+      },
+
+      _checkWinCondition() {
+        const counts = RulesEngine.countPieces(this.state.board);
+        if (counts.b === 0 || counts.w === 0) {
+          const winner = counts.b === 0 ? "w" : "b";
+          this._endGame(winner);
+          return true;
+        }
+        return false;
+      },
+
+      _endGame(winnerColor) {
+        this.clearAllTimers();
+        this.state.status = "gameover";
+        this.state.winner = winnerColor;
+        this.state.isAnimating = false;
+        this.state.botThinking = false;
+        this.state.selected = null;
+
+        this.renderAll();
+
+        const isBotMode = this.state.mode === "bot";
+        const playerWon = isBotMode ? winnerColor === "w" : true;
+
+        if (isBotMode && winnerColor === "b") {
+          AudioEngine.playDefeat();
+          this.dom.victoryBadge.textContent = "🤖";
+          this.dom.victoryTitle.textContent = "BOT WINS!";
+          this.dom.victorySub.textContent = "CHAOSS-9000 eliminated all of your pieces using traditional chess.";
+        } else if (isBotMode && winnerColor === "w") {
+          AudioEngine.playVictory();
+          this.dom.victoryBadge.textContent = "🏆";
+          this.dom.victoryTitle.textContent = "YOU WIN!";
+          this.dom.victorySub.textContent = "Chaos reigns! Every bot piece has been eliminated.";
+        } else {
+          AudioEngine.playVictory();
+          this.dom.victoryBadge.textContent = "🏆";
+          this.dom.victoryTitle.textContent = winnerColor === "w" ? "PLAYER 1 (WHITE) WINS!" : "PLAYER 2 (BLACK) WINS!";
+          this.dom.victorySub.textContent = "All opposing pieces have been eliminated.";
+        }
+
+        this.dom.vicTurns.textContent = String(this.state.moveCount);
+        this.dom.vicCaptures.textContent = String(this.state.capturesCount);
+        this.dom.vicExplosions.textContent = String(this.state.explosionsCount);
+
+        this.openModal("chaoss-modal-victory");
+        this.postToParent("gameOver", { winner: winnerColor, state: this.getState() });
+      },
+
+      /* =======================================================================
+         RANDOM EXPLOSION SYSTEM
+         ======================================================================= */
+      _shouldTriggerExplosion() {
+        if (!this.config.explosions.enabled) return false;
+        if (this.state.status !== "playing") return false;
+        if (this.state.moveCount < this.config.explosions.minTurnBeforeFirst) return false;
+        if (this.state.turnsSinceLastExplosion < this.config.explosions.cooldownTurns) return false;
+        return Math.random() < this.config.explosions.chancePerTurn;
+      },
+
+      _animatePieceGlide(fromR, fromC, toR, toC) {
+        const slot = this.pieceSlots[toR * 8 + toC];
+        if (!slot || !this.dom.boardGrid) return;
+        const sqSize = this.dom.boardGrid.clientWidth / 8;
+        if (!sqSize) return;
+        const dxPx = (fromC - toC) * sqSize;
+        const dyPx = (fromR - toR) * sqSize;
+
+        if (typeof slot.animate === "function") {
+          slot.animate(
+            [
+              { transform: `translate3d(${dxPx}px, ${dyPx}px, 0) scale(1.06)` },
+              { transform: "translate3d(0, 0, 0) scale(1)" }
+            ],
+            {
+              duration: this.config.visuals.moveGlideMs,
+              easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+              fill: "none"
+            }
+          );
+        }
+      },
+
+      _triggerExplosionEvent(forcedTarget = null, eligibleColor = null) {
+        const matchSnapshot = this.state.matchId;
+        // STRICT RULE: Bot pieces NEVER explode. Only chaotic-movement players can explode.
+        const allowedColor = this.state.mode === "bot" ? "w" : eligibleColor;
+        const candidates = [];
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            const p = this.state.board[r][c];
+            if (p && (!allowedColor || p.color === allowedColor)) {
+              candidates.push({ r, c, piece: p });
+            }
+          }
+        }
+        if (candidates.length === 0) {
+          this._advanceAfterTurn();
+          return;
+        }
+
+        let victim = null;
+        if (forcedTarget && this.state.board[forcedTarget.r][forcedTarget.c]) {
+          const fp = this.state.board[forcedTarget.r][forcedTarget.c];
+          if (!(this.state.mode === "bot" && fp.color === "b")) {
+            victim = { r: forcedTarget.r, c: forcedTarget.c, piece: fp };
+          }
+        }
+        if (!victim) {
+          victim = candidates[Math.floor(Math.random() * candidates.length)];
+        }
+
+        // Lock input during explosion animation
+        this.state.isAnimating = true;
+        this.state.turnsSinceLastExplosion = 0;
+
+        const sqEl = this.dom.boardGrid.children[victim.r * 8 + victim.c];
+        if (sqEl) sqEl.classList.add("explosion-warning");
+        AudioEngine.playWarning();
+
+        // Phase 2: Detonate!
+        this.schedule(() => {
+          if (this.state.matchId !== matchSnapshot || this.state.status !== "playing") return;
+
+          if (sqEl) {
+            sqEl.classList.remove("explosion-warning");
+            const pSlot = sqEl.querySelector(".chaoss-piece");
+            if (pSlot) pSlot.classList.add("exploding");
+          }
+
+          if (this.config.visuals.screenShake) {
+            this.dom.boardStage.classList.remove("shake");
+            void this.dom.boardStage.offsetWidth;
+            this.dom.boardStage.classList.add("shake");
+          }
+
+          AudioEngine.playExplosion();
+          ParticleFX.spawnExplosion(victim.r, victim.c);
+
+          const pName = PIECE_NAMES[victim.piece.type];
+          const isBotMode = this.state.mode === "bot";
+          let ownerText;
+          if (isBotMode) {
+            ownerText = victim.piece.color === "w" ? "Your" : "Bot's";
+          } else {
+            ownerText = victim.piece.color === "w" ? "White's" : "Black's";
+          }
+
+          this.showToast(`CHAOS EVENT! ${ownerText} ${pName} just exploded!`, false, 5000);
+
+          // Bot reaction to explosion
+          if (isBotMode) {
+            if (victim.piece.color === "b") {
+              this.showBotBubble(BotPersonality.pick("botExplosion"), true);
+            } else {
+              this.showBotBubble(BotPersonality.pick("playerExplosion"), false);
+            }
+          }
+
+          // Phase 3: Remove piece from authoritative board state after disappear animation
+          this.schedule(() => {
+            if (this.state.matchId !== matchSnapshot || this.state.status !== "playing") return;
+
+            this.dom.boardStage.classList.remove("shake");
+            this.state.board[victim.r][victim.c] = null;
+            this.state.explosionsCount += 1;
+            this.state.moveHistory.unshift({
+              turn: this.state.moveCount,
+              text: `💥 ${ownerText} ${pName} exploded at ${toAlgebraic(victim.r, victim.c)}`,
+              type: "explosion"
+            });
+
+            this.state.isAnimating = false;
+            this.renderAll();
+
+            if (this._checkWinCondition()) return;
+            this._advanceAfterTurn();
+          }, this.config.explosions.explodeMs);
+        }, this.config.explosions.warningMs);
+      },
+
+      _advanceAfterTurn() {
+        if (this.state.status !== "playing") return;
+        this.postToParent("stateChange", this.getState());
+
+        if (this.state.mode === "bot" && this.state.turn === "b") {
+          this._scheduleBotTurn();
+        }
+      },
+
+      /* =======================================================================
+         BOT TURN SCHEDULER (NON-OVERLAPPING)
+         ======================================================================= */
+      _scheduleBotTurn() {
+        if (this.state.botThinking || this.state.isAnimating || this.state.status !== "playing") return;
+        const matchSnapshot = this.state.matchId;
+        this.state.botThinking = true;
+        this.renderStatusAndBars();
+
+        this.schedule(() => {
+          if (this.state.matchId !== matchSnapshot || this.state.status !== "playing" || this.state.turn !== "b") {
+            this.state.botThinking = false;
+            return;
+          }
+
+          const move = BotAI.chooseMove(this.state.board, "b", this.state.difficulty);
+          this.state.botThinking = false;
+
+          if (!move) {
+            // Bot has no legal traditional chess moves; skip cleanly without freezing
+            this.showBotBubble(BotPersonality.pick("noLegalMoves"), true);
+            this.state.moveHistory.unshift({
+              turn: this.state.moveCount,
+              text: "Bot has no legal traditional moves (skipped)",
+              type: "move"
+            });
+            this.state.turn = "w";
+            this.renderAll();
+            return;
+          }
+
+          this.executeMove(move.fromR, move.fromC, move.toR, move.toC, { byBot: true, wasChaotic: false });
+        }, this.config.bot.thinkDelayMs);
+      },
+
+      /* =======================================================================
+         UI RENDERING
+         ======================================================================= */
+      renderAll() {
+        this.renderBoard();
+        this.renderStatusAndBars();
+        this.renderHistory();
+      },
+
+      renderBoard() {
+        const sel = this.state.selected;
+        const last = this.state.lastMove;
+
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            const idx = r * 8 + c;
+            const sq = this.boardCells[idx];
+            const slot = this.pieceSlots[idx];
+            const piece = this.state.board[r][c];
+
+            sq.classList.toggle("selected", Boolean(sel && sel.r === r && sel.c === c));
+            sq.classList.toggle("last-from", Boolean(last && last.fromR === r && last.fromC === c));
+            sq.classList.toggle("last-to", Boolean(last && last.toR === r && last.toC === c));
+
+            slot.classList.remove("exploding");
+            const nextKey = piece ? piece.color + piece.type : "";
+            if (slot.dataset.piece !== nextKey) {
+              slot.dataset.piece = nextKey;
+              slot.innerHTML = piece ? getPieceSVG(piece.color, piece.type) : "";
+            }
+          }
+        }
+      },
+
+      renderStatusAndBars() {
+        const counts = RulesEngine.countPieces(this.state.board);
+        this.dom.topCount.textContent = String(counts.b);
+        this.dom.bottomCount.textContent = String(counts.w);
+
+        this.dom.topBar.classList.toggle("active-turn", this.state.status === "playing" && this.state.turn === "b");
+        this.dom.bottomBar.classList.toggle("active-turn", this.state.status === "playing" && this.state.turn === "w");
+
+        // Captured strips
+        this.dom.bottomCaptured.innerHTML = this.state.capturedByWhite
+          .map(p => `<span class="chaoss-captured-mini">${getPieceSVG(p.color, p.type)}</span>`)
+          .join("");
+        this.dom.topCaptured.innerHTML = this.state.capturedByBlack
+          .map(p => `<span class="chaoss-captured-mini">${getPieceSVG(p.color, p.type)}</span>`)
+          .join("");
+
+        // Status text
+        this.dom.turnCounter.textContent = "Move " + (this.state.moveCount + 1);
+        this.dom.statMoves.textContent = String(this.state.moveCount);
+        this.dom.statCaptures.textContent = String(this.state.capturesCount);
+        this.dom.statExplosions.textContent = String(this.state.explosionsCount);
+
+        if (this.state.status === "gameover") {
+          this.dom.statusText.textContent = this.state.winner === "w" ? "Game Over — White Wins" : "Game Over — Black Wins";
+          this.dom.statusDot.style.background = "#10b981";
+          this.dom.statusDot.style.boxShadow = "0 0 10px #10b981";
+        } else if (this.state.isAnimating) {
+          this.dom.statusText.textContent = "CHAOS EVENT IN PROGRESS...";
+          this.dom.statusDot.style.background = "#ef4444";
+          this.dom.statusDot.style.boxShadow = "0 0 10px #ef4444";
+        } else if (this.state.mode === "bot" && this.state.turn === "b") {
+          this.dom.statusText.textContent = "CHAOSS-9000 is thinking...";
+          this.dom.statusDot.style.background = "#a855f7";
+          this.dom.statusDot.style.boxShadow = "0 0 10px #a855f7";
+        } else if (this.state.mode === "friend") {
+          this.dom.statusText.textContent = this.state.turn === "w" ? "Player 1's Turn (White)" : "Player 2's Turn (Black)";
+          this.dom.statusDot.style.background = this.state.turn === "w" ? "#38bdf8" : "#a855f7";
+          this.dom.statusDot.style.boxShadow = "0 0 10px " + (this.state.turn === "w" ? "#38bdf8" : "#a855f7");
+        } else {
+          this.dom.statusText.textContent = "Your Turn (White)";
+          this.dom.statusDot.style.background = "#38bdf8";
+          this.dom.statusDot.style.boxShadow = "0 0 10px #38bdf8";
+        }
+      },
+
+      renderHistory() {
+        const list = this.dom.historyList;
+        if (this.state.moveHistory.length === 0) {
+          list.innerHTML = `<div class="chaoss-history-empty">Select any of your pieces and tap a destination square.</div>`;
+          return;
+        }
+        list.innerHTML = this.state.moveHistory.slice(0, 60).map(item => {
+          const cls = item.type === "explosion"
+            ? "chaoss-history-item explosion-log"
+            : item.type === "capture"
+              ? "chaoss-history-item capture-log"
+              : "chaoss-history-item";
+          return `<div class="${cls}"><span>#${item.turn}</span><strong>${this._escapeHTML(item.text)}</strong></div>`;
+        }).join("");
+      },
+
+      _escapeHTML(str) {
+        return String(str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      },
+
+      showBotBubble(text, isRage) {
+        if (this.state.mode !== "bot") return;
+        BotPersonality.clearTimer();
+        const el = this.dom.chatBubble;
+        el.textContent = text;
+        el.classList.toggle("rage", Boolean(isRage));
+        el.classList.remove("visible");
+        void el.offsetWidth;
+        el.classList.add("visible");
+        BotPersonality.hideTimer = setTimeout(() => {
+          el.classList.remove("visible");
+        }, 7200);
+      },
+
+      hideBotBubble() {
+        BotPersonality.clearTimer();
+        if (this.dom.chatBubble) this.dom.chatBubble.classList.remove("visible");
+      },
+
+      showToast(text, isInfo = false, durationMs = 2600) {
+        const el = this.dom.eventToast;
+        if (!el) return;
+        el.textContent = text;
+        el.classList.toggle("info-toast", Boolean(isInfo));
+        el.classList.add("visible");
+        this.schedule(() => {
+          if (el.textContent === text) el.classList.remove("visible");
+        }, durationMs);
+      },
+
+      hideToast() {
+        if (this.dom.eventToast) this.dom.eventToast.classList.remove("visible");
+      },
+
+      getState() {
+        const counts = RulesEngine.countPieces(this.state.board);
+        return {
+          metadata: METADATA,
+          screen: this.state.screen,
+          mode: this.state.mode,
+          difficulty: this.state.difficulty,
+          status: this.state.status,
+          turn: this.state.turn,
+          winner: this.state.winner,
+          pieceCounts: counts,
+          moveCount: this.state.moveCount,
+          capturesCount: this.state.capturesCount,
+          explosionsCount: this.state.explosionsCount,
+          isAnimating: this.state.isAnimating,
+          botThinking: this.state.botThinking,
+          board: deepClone(this.state.board),
+          moveHistory: deepClone(this.state.moveHistory),
+          config: deepClone(this.config)
+        };
+      },
+
+      destroy() {
+        this.clearAllTimers();
+        ParticleFX.clear();
+        AudioEngine.destroy();
+        this.boundHandlers.forEach(({ el, evt, handler, opts }) => {
+          el.removeEventListener(evt, handler, opts);
+        });
+        this.boundHandlers = [];
+        this.initialized = false;
+      }
+    };
+
+    /* =========================================================================
+       SECTION 10: PUBLIC INTEGRATION API (window.CHAOSS)
+       ========================================================================= */
+    const PublicAPI = {
+      METADATA,
+      init() { Game.init(); return PublicAPI; },
+      start(mode, options) { Game.start(mode, options); return PublicAPI; },
+      restart() { Game.restart(); return PublicAPI; },
+      getState() { return Game.getState(); },
+      destroy() { Game.destroy(); },
+      // Exposed strictly for deterministic testing & QA verification
+      _internals: {
+        RulesEngine,
+        BotAI,
+        Game
+      }
+    };
+
+    global.CHAOSS = PublicAPI;
+
+    if (global.CHAOSS_AUTO_INIT !== false) {
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", () => Game.init());
+      } else {
+        Game.init();
+      }
+    }
+  })(window);
+  </script>
+</body>
+</html>
