@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Control Room — Pixelized Gems × Aeros Pay</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --card: #0f172a;
+      --border: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --emerald: #10b981;
+      --cyan: #22d3ee;
+      --amber: #f59e0b;
+      --rose: #fb7185;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .container { max-width: 960px; margin: 0 auto; padding: 16px; }
+    .header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; padding: 14px 16px; border: 1px solid var(--border);
+      background: var(--card); border-radius: 16px; margin-bottom: 20px;
+    }
+    .brands { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .brand-pill {
+      display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; min-height: 40px;
+      border-radius: 10px; border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.04);
+      font-size: 13px; font-weight: 700;
+    }
+    .brand-pill img { width: 26px; height: 26px; border-radius: 6px; object-fit: contain; }
+    .header-actions { display: flex; align-items: center; gap: 8px; }
+    .nav-link {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-height: 44px; min-width: 44px; padding: 0 12px;
+      color: var(--muted); font-size: 13px; font-weight: 600; text-decoration: none;
+      border-radius: 10px; border: 1px solid transparent; transition: color 0.15s, border-color 0.15s;
+    }
+    .nav-link:hover { color: var(--text); border-color: var(--border); }
+    .badge {
+      font-family: monospace; font-size: 11px; padding: 3px 8px; border-radius: 999px;
+      background: rgba(16,185,129,0.15); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.35);
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+      padding: 18px; margin-bottom: 16px;
+    }
+    .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+    .kpi-label { font-family: monospace; font-size: 11px; color: var(--muted); text-transform: uppercase; }
+    .kpi-val { font-size: 24px; font-weight: 800; margin-top: 4px; }
+    .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+    .field label { font-size: 12px; font-weight: 600; color: #cbd5e1; }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+    }
+    input, select, button {
+      font: inherit; font-size: 16px; border-radius: 10px; border: 1px solid #334155;
+      background: #020617; color: var(--text); padding: 10px 12px; width: 100%; min-height: 44px;
+    }
+    input:focus-visible, select:focus-visible, button:focus-visible, .nav-link:focus-visible {
+      outline: 2px solid var(--emerald); outline-offset: 2px;
+    }
+    button {
+      cursor: pointer; font-weight: 700; background: var(--emerald); color: #022c22;
+      border: none; transition: opacity 0.15s;
+    }
+    button:hover { opacity: 0.9; }
+    button.secondary { background: #1e293b; color: var(--text); border: 1px solid #334155; width: auto; min-width: 72px; }
+    .lock-box { max-width: 400px; margin: 60px auto; text-align: center; }
+    .code-input {
+      font-family: monospace; font-size: 20px; letter-spacing: 4px;
+      text-align: center; text-transform: uppercase;
+    }
+    .row {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 10px; padding: 12px; border: 1px solid var(--border);
+      background: #020617; border-radius: 12px; margin-bottom: 8px;
+    }
+    .row > div { min-width: 0; overflow-wrap: anywhere; }
+    @media (max-width: 520px) {
+      .header { padding: 12px; gap: 10px; }
+      .brand-pill { font-size: 12px; padding: 5px 8px; min-height: 36px; }
+      .header-actions { width: 100%; justify-content: space-between; }
+      .lock-box { margin: 28px auto; }
+    }
+    .hidden { display: none; }
+    .error { color: var(--rose); font-size: 13px; margin-top: 8px; }
+    .success { color: #6ee7b7; font-size: 13px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="brands">
+        <div class="brand-pill">
+          <img src="./assets/logo/pixelized-gems-logo.png" alt="Pixelized Gems" />
+          <span>Pixelized Gems</span>
+        </div>
+        <span style="color:#64748b">×</span>
+        <div class="brand-pill">
+          <span>Æ Aeros Pay</span>
+        </div>
+        <span class="badge">Control Room</span>
+      </div>
+      <div class="header-actions">
+        <a href="./" class="nav-link">← Hub</a>
+        <button id="logout-btn" class="secondary hidden" type="button">Lock</button>
+      </div>
+    </header>
+
+    <!-- 8-Digit Security Code Gate -->
+    <section id="lock-screen" class="card lock-box">
+      <h2 style="margin-top:0;">Control Room Access</h2>
+      <p style="color:var(--muted); font-size:13px;">
+        Enter the 8-character Control Room security code to unlock Pixelized Gems operations.
+      </p>
+      <form id="unlock-form" style="display:flex; flex-direction:column; gap:12px; margin-top:16px;">
+        <label for="security-code" class="sr-only">8-character Control Room security code</label>
+        <input
+          id="security-code"
+          class="code-input"
+          type="password"
+          maxlength="8"
+          placeholder="8-CHAR CODE"
+          autocomplete="off"
+          required
+        />
+        <button type="submit">Unlock Control Room</button>
+      </form>
+      <div id="unlock-error" class="error"></div>
+    </section>
+
+    <!-- Main Control Room Dashboard -->
+    <main id="dashboard" class="hidden">
+      <div class="grid" style="margin-bottom:16px;">
+        <div class="card"><div class="kpi-label">Players</div><div id="kpi-users" class="kpi-val">0</div></div>
+        <div class="card"><div class="kpi-label">Games</div><div id="kpi-games" class="kpi-val">0</div></div>
+        <div class="card"><div class="kpi-label">Promos</div><div id="kpi-promos" class="kpi-val">0</div></div>
+        <div class="card"><div class="kpi-label">Mystery Boxes</div><div id="kpi-boxes" class="kpi-val">0</div></div>
+      </div>
+
+      <section class="card">
+        <h3 style="margin-top:0;">Create &amp; Execute Live Promo Code</h3>
+        <form id="promo-form" class="grid" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); align-items: end;">
+          <div class="field">
+            <label for="promo-code">Promo Code</label>
+            <input id="promo-code" name="code" placeholder="e.g. PGEMS-DROP" style="text-transform:uppercase;" required />
+          </div>
+          <div class="field">
+            <label for="game-select">Target Game</label>
+            <select name="gameId" id="game-select">
+              <option value="all">All Games</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="reward-type">Reward Type</label>
+            <select id="reward-type" name="rewardType">
+              <option value="diamonds">Diamonds Only</option>
+              <option value="aeros">Aeros Only (Special Event)</option>
+              <option value="both">Diamonds + Aeros</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="diamonds-amount">Diamonds</label>
+            <input id="diamonds-amount" name="diamondsAmount" type="number" min="0" step="1" value="25" placeholder="Diamonds" />
+          </div>
+          <div class="field">
+            <label for="aeros-amount">Aeros (Integer)</label>
+            <input id="aeros-amount" name="aerosAmount" type="number" min="0" step="1" value="0" placeholder="Aeros" />
+          </div>
+          <div class="field">
+            <label for="expiration-days">Expiry (Days)</label>
+            <input id="expiration-days" name="expirationDays" type="number" min="1" step="1" value="3" placeholder="Expiry (Days)" />
+          </div>
+          <div class="field">
+            <label for="max-uses">Max Uses</label>
+            <input id="max-uses" name="maxUses" type="number" min="1" step="1" value="50" placeholder="Max Uses" />
+          </div>
+          <div class="field">
+            <button type="submit">Execute Promo Code</button>
+          </div>
+        </form>
+        <div id="promo-msg"></div>
+      </section>
+
+      <section class="card">
+        <h3 style="margin-top:0;">Promo Codes &amp; Winners</h3>
+        <div id="promos-list"></div>
+      </section>
+
+      <section class="card">
+        <h3 style="margin-top:0;">Players</h3>
+        <div id="users-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const lockScreen = document.getElementById('lock-screen');
+    const dashboard = document.getElementById('dashboard');
+    const logoutBtn = document.getElementById('logout-btn');
+    const codeInput = document.getElementById('security-code');
+    const unlockError = document.getElementById('unlock-error');
+
+    codeInput.addEventListener('input', () => {
+      codeInput.value = codeInput.value.toUpperCase();
+    });
+
+    async function loadOverview() {
+      const res = await fetch('/api/control-room?action=overview');
+      if (res.status === 401) {
+        lockScreen.classList.remove('hidden');
+        dashboard.classList.add('hidden');
+        logoutBtn.classList.add('hidden');
+        return;
+      }
+      const data = await res.json();
+      lockScreen.classList.add('hidden');
+      dashboard.classList.remove('hidden');
+      logoutBtn.classList.remove('hidden');
+
+      document.getElementById('kpi-users').textContent = data.userCount || 0;
+      document.getElementById('kpi-games').textContent = (data.games || []).length;
+      document.getElementById('kpi-promos').textContent = (data.promos || []).length;
+      document.getElementById('kpi-boxes').textContent = (data.mysteryBoxes || []).length;
+
+      const gameSelect = document.getElementById('game-select');
+      gameSelect.innerHTML = '<option value="all">All Games</option>';
+      (data.games || []).forEach((g) => {
+        const opt = document.createElement('option');
+        opt.value = g.id;
+        opt.textContent = g.title;
+        gameSelect.appendChild(opt);
+      });
+
+      const promosEl = document.getElementById('promos-list');
+      promosEl.innerHTML = (data.promos || []).length === 0
+        ? '<p style="color:var(--muted);font-size:13px;">No promo codes yet.</p>'
+        : (data.promos || []).map((p) => `
+            <div class="row">
+              <div>
+                <strong style="font-family:monospace;">${p.code}</strong>
+                <span class="badge" style="margin-left:6px;">${p.active ? 'ACTIVE' : 'PAUSED'}</span>
+                <div style="font-size:12px;color:var(--muted);margin-top:4px;">
+                  Game: ${p.gameId || 'all'} • ◆ ${p.diamondsAmount || 0} • Æ ${p.aerosAmount || 0} • Uses ${p.usedCount || 0}/${p.maxUses || '∞'}
+                </div>
+              </div>
+              <button class="secondary" onclick="togglePromo('${p.code}', ${!p.active})">
+                ${p.active ? 'Pause' : 'Activate'}
+              </button>
+            </div>
+          `).join('');
+
+      const usersEl = document.getElementById('users-list');
+      usersEl.innerHTML = (data.users || []).length === 0
+        ? '<p style="color:var(--muted);font-size:13px;">No players yet.</p>'
+        : (data.users || []).map((u) => `
+            <div class="row">
+              <div><strong>@${u.username}</strong> <span style="font-size:12px;color:var(--muted);">(${u.gamesCompleted} games)</span></div>
+              <div style="font-family:monospace;color:var(--cyan);">◆ ${u.diamonds}</div>
+            </div>
+          `).join('');
+    }
+
+    async function togglePromo(code, active) {
+      await fetch('/api/control-room', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'toggle-promo', code, active }),
+      });
+      loadOverview();
+    }
+
+    document.getElementById('unlock-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      unlockError.textContent = '';
+      const res = await fetch('/api/control-room', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'verify', code: codeInput.value.trim().toUpperCase() }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        unlockError.textContent = json.error || 'Invalid security code.';
+        return;
+      }
+      codeInput.value = '';
+      loadOverview();
+    });
+
+    document.getElementById('promo-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const payload = Object.fromEntries(fd.entries());
+      payload.action = 'create-promo';
+      const res = await fetch('/api/control-room', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      const msg = document.getElementById('promo-msg');
+      msg.className = res.ok ? 'success' : 'error';
+      msg.textContent = res.ok ? `Executed ${json.promo.code}!` : (json.error || 'Failed');
+      if (res.ok) {
+        e.target.reset();
+        loadOverview();
+      }
+    });
+
+    logoutBtn.addEventListener('click', async () => {
+      await fetch('/api/control-room', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'logout' }),
+      });
+      loadOverview();
+    });
+
+    loadOverview();
+  </script>
+</body>
+</html>
